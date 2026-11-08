@@ -9,6 +9,9 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+# Tells combining marks (bidi class NSM: general categories Mn and Me) in extracted text; the
+# version pdfcraft-fonts already uses.
+unicode-bidi = "0.3"
 pdfcraft-cos = { workspace = true }
 pdfcraft-fonts = { workspace = true }
 hayro = { workspace = true }
