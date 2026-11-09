@@ -155,17 +155,20 @@
            use as a file handler (#107), and 0.2.1's advertised one went missing from the Start menu
            (#143). Each has its own component with a registry key path (HKMU, which is the user's
            in this per-user package), so Windows Installer removes it on uninstall; both folders
-           are the user's own. -->
+           are the user's own. They
+           take their icon from pdfcraft.exe, not the Icon table: Windows Installer keeps that copy
+           under the ProductCode, which every release changes, so a taskbar pin made from a shortcut
+           that named it shows a blank icon once an update removes the old release (#6184). -->
       <Component Id="PdfcraftStartMenuShortcut" Directory="ProgramMenuFolder" Guid="01407DE7-99A2-4F3A-8603-154BB9CCDBA4">
         <Shortcut Id="StartMenuShortcut" Name="BMU PDF" Description="BMU PDF"
-            Target="[#PdfcraftExe]" WorkingDirectory="INSTALLFOLDER" Icon="PdfcraftIcon.ico" IconIndex="0" />
+            Target="[#PdfcraftExe]" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKMU" Key="Software\BMUPDF\Shortcuts" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
       </Component>
 
       <Component Id="PdfcraftDesktopShortcut" Directory="DesktopFolder" Guid="685344DC-BEE3-4068-AB4D-D2F3EBCDA98B"
           Condition="INSTALLDESKTOPSHORTCUT = 1">
         <Shortcut Id="DesktopShortcut" Name="BMU PDF" Description="BMU PDF"
-            Target="[#PdfcraftExe]" WorkingDirectory="INSTALLFOLDER" Icon="PdfcraftIcon.ico" IconIndex="0" />
+            Target="[#PdfcraftExe]" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKMU" Key="Software\BMUPDF\Shortcuts" Name="Desktop" Type="integer" Value="1" KeyPath="yes" />
       </Component>
 
