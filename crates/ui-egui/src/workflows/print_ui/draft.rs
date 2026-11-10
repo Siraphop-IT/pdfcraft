@@ -223,7 +223,7 @@ impl PrintDraft {
                 self.duplex
             },
             scaling: spool::Scaling::Exact,
-            grayscale: self.grayscale,
+            grayscale: print::driver_needs_grayscale(self.grayscale, self.as_image.then_some(print::Raster { dpi: self.dpi, grayscale: self.grayscale })),
             // Set when the copy sent is made grey (`spooler_copy`, #5806).
             grey_pages: false,
             title: title.to_string(),

@@ -216,7 +216,9 @@ impl Automation {
                 out["path"] = json!(path.to_string_lossy());
             }
             (None, Some(printer)) => {
-                let job = spool_job(a, printer, self.doc(a)?.name.clone(), duplex, paper_index)?;
+                let mut job = spool_job(a, printer, self.doc(a)?.name.clone(), duplex, paper_index)?;
+                // Pages printed as grey pictures are grey already: the driver need not have a grey option (#5806).
+                job.grayscale = print::driver_needs_grayscale(job.grayscale, settings.raster);
                 let bytes = pdfcraft_engine::spooler::spooler_copy(bytes);
                 out["job"] = json!(spool::submit(&bytes, &job).map_err(|e| failed(e.to_string()))?);
             }
