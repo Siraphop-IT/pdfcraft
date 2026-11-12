@@ -211,6 +211,8 @@ fn main() -> eframe::Result {
     if let Some(code) = pdfcraft_platform::crypto_env::run_without_cpu_override() {
         std::process::exit(code);
     }
+    // aws-lc detects the CPU's features here, where it used to before `main` (`init_crypto`).
+    pdfcraft_engine::sign::init_crypto();
     // First, so the panic hook and every start-up warning are recorded (`logging`).
     let logger = logging::install();
     if let Some(value) = pdfcraft_platform::crypto_env::dropped() {
