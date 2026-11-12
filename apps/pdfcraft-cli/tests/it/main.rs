@@ -4,6 +4,7 @@ mod audit;
 mod automation_roots;
 mod batch;
 mod check;
+mod cpu_override;
 mod edit;
 mod extract;
 mod help;
