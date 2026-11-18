@@ -5,6 +5,7 @@ mod ber;
 mod chain;
 mod cms;
 mod crypto;
+mod field_locks;
 mod pdf;
 mod revision_classification;
 mod signed_structure;

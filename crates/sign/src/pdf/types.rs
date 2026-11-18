@@ -50,12 +50,16 @@ pub mod kind {
     pub const STRUCTURE: &str = "document structure";
     pub const PAGES: &str = "pages added or removed";
     pub const OTHER: &str = "other changes";
+    /// A change to a field the signature locks (its field's `/Lock`, or a FieldMDP reference in its
+    /// value), whatever else the change would count as.
+    pub const LOCKED_FIELD: &str = "locked field";
     /// Not a change but the reason there is nothing to compare: the signed revision itself could not
     /// be read, so what came after it cannot be allowed.
     pub const UNREADABLE: &str = "the signed version could not be read";
 
     /// Every word above, for an interface to translate.
-    pub const ALL: &[&str] = &[PAGE_CONTENT, FORM_FILL, COMMENTS, SIGNATURE, SECURITY_STORE, METADATA, LINKS, STRUCTURE, PAGES, OTHER, UNREADABLE];
+    pub const ALL: &[&str] =
+        &[PAGE_CONTENT, FORM_FILL, COMMENTS, SIGNATURE, SECURITY_STORE, METADATA, LINKS, STRUCTURE, PAGES, OTHER, LOCKED_FIELD, UNREADABLE];
 }
 
 /// Changes made after signing.
@@ -166,6 +170,8 @@ pub const WORDINGS: &[&str] = &[
     "The signature could not be read ({}).",
     "BMU PDF can't check this signature yet: {}.",
     "The signature uses the legacy adbe.x509.rsa_sha1 format.",
+    "This form has too many fields, or a field name too long, for BMU PDF to read them all. Any signature among the rest is not listed, so the document is treated as signed.",
+    "This signature carries certification permissions, but the document does not name it as its certification, so it is checked as an approval signature.",
     // What was read leniently on the way, each sentence worded where the reading happens.
     "The signature is BER-encoded (indefinite lengths) rather than DER; it was read leniently.",
     "The signed content is a constructed (segmented) OCTET STRING, as BER allows; it was read anyway.",

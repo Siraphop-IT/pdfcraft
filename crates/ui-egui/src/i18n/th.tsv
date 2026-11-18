@@ -2388,6 +2388,8 @@ action wizard	Start	เริ่ม
 	The font {} isn't embedded	Font {} ไม่ได้ฝังไว้
 	A font isn't embedded	มี Font ที่ไม่ได้ฝัง
 	The signature has no valid byte range.	ลายเซ็นไม่มีช่วงไบต์ที่ถูกต้อง
+	This form has too many fields, or a field name too long, for BMU PDF to read them all. Any signature among the rest is not listed, so the document is treated as signed.	ฟอร์มนี้มีช่องมากเกินไป หรือชื่อช่องยาวเกินไป BMU PDF จึงอ่านได้ไม่ครบ ลายเซ็นในส่วนที่เหลือจะไม่แสดงในรายการ จึงถือว่าเอกสารนี้มีการลงลายเซ็น
+	This signature carries certification permissions, but the document does not name it as its certification, so it is checked as an approval signature.	ลายเซ็นนี้มีสิทธิ์การรับรองเอกสาร แต่เอกสารไม่ได้ระบุว่าเป็นลายเซ็นรับรองของเอกสาร จึงตรวจสอบแบบลายเซ็นอนุมัติ
 	The signature's byte range does not match the file.	ช่วงไบต์ของลายเซ็นไม่ตรงกับไฟล์
 	The signature's byte range does not exclude exactly its contents.	ช่วงไบต์ของลายเซ็นไม่ได้ยกเว้นเฉพาะเนื้อหาของลายเซ็นพอดี
 	The signature contents are not hexadecimal.	เนื้อหาลายเซ็นไม่ใช่เลขฐานสิบหก
