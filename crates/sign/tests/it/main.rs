@@ -6,4 +6,6 @@ mod chain;
 mod cms;
 mod crypto;
 mod pdf;
+mod revision_classification;
+mod signed_structure;
 mod store_keys;

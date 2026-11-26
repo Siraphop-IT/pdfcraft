@@ -523,3 +523,24 @@ fn incremental_saves_of_a_file_whose_offsets_count_from_its_first_byte_keep_coun
     // No qpdf check here: qpdf counts every offset from the header in a file with bytes before
     // it, so it already reconstructs this input before anything is appended.
 }
+
+/// `accepted_generations` gives a live slot's own generation (a file object, an edit, an object
+/// stream member) and nothing for a freed slot or an unknown number, so signature validation can
+/// tell a slot freed, filled or renumbered between two revisions.
+#[test]
+fn accepted_generations_name_the_live_slot() {
+    let doc = Document::open(Arc::new(classic_table())).unwrap();
+    assert_eq!(doc.accepted_generations(3), [0], "an object in the file");
+    assert!(doc.accepted_generations(9).is_empty(), "an unknown number");
+    assert!(doc.accepted_generations(0).is_empty(), "the free list head");
+    let mut edited = doc.clone();
+    edited.set(ObjRef::new(4, 2), Object::Int(1));
+    assert_eq!(edited.accepted_generations(4), [2], "an edit at another generation");
+    let mut freed = doc.clone();
+    freed.free(ObjRef::new(3, 0));
+    assert!(freed.accepted_generations(3).is_empty(), "a freed slot");
+    let packed = write_full(&doc, &SaveOptions::default()).unwrap();
+    let packed = Document::open(Arc::new(packed)).unwrap();
+    assert!(matches!(packed.xref_entry(3), Some(pdfcraft_cos::XrefEntry::InStream { .. })), "object 3 is in an object stream");
+    assert_eq!(packed.accepted_generations(3), [0], "an object stream member");
+}

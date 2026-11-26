@@ -743,6 +743,23 @@ impl Document {
         }
     }
 
+    /// The generations of a live object `num`: none for a free or unknown slot, else the one its
+    /// slot carries. Code comparing two revisions (signature validation) uses it to tell whether
+    /// a slot was freed, filled or renumbered between them. [`Self::get`] resolves a live object
+    /// whatever generation a reference carries, so this is stricter than what resolves: a slot
+    /// whose generation changed counts as changed.
+    pub fn accepted_generations(&self, num: u32) -> Vec<u16> {
+        match self.overlay.get(&num) {
+            Some(Slot::Set(generation, _)) => vec![*generation],
+            Some(Slot::Freed(_)) => Vec::new(),
+            None => match self.entries.lookup(num, &self.data) {
+                Some(XrefEntry::InFile { generation, .. }) => vec![generation],
+                Some(XrefEntry::InStream { .. }) => vec![0],
+                None | Some(XrefEntry::Free { .. }) => Vec::new(),
+            },
+        }
+    }
+
     pub(crate) fn overlay_entries(&self) -> impl Iterator<Item = (u32, u16, Option<Arc<Object>>)> + '_ {
         self.overlay.iter().map(|(n, s)| match s {
             Slot::Set(g, o) => (*n, *g, Some(o.clone())),
