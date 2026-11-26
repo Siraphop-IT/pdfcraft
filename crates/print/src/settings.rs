@@ -50,6 +50,20 @@ pub fn booklet_duplex(subset: BookletSubset) -> spool::Duplex {
     }
 }
 
+/// What a booklet's job asks the printer for, given whether its driver takes two-sided settings
+/// from other programs (`two_sided`, as the printer list reports it): [`booklet_duplex`], only as
+/// Acrobat enables two-sided printing "if available". A driver that doesn't (`Some(false)`) would
+/// refuse a two-sided job and print nothing, so both sides ask for nothing and its own setting
+/// applies, such as manual two-sided printing chosen in its Properties (#5772). A driver of
+/// unknown support is asked for two-sided as before; one side on its own is always one-sided.
+pub fn booklet_job_duplex(subset: BookletSubset, two_sided: Option<bool>) -> Option<spool::Duplex> {
+    match booklet_duplex(subset) {
+        spool::Duplex::Off => Some(spool::Duplex::Off),
+        _ if two_sided == Some(false) => None,
+        two_sided_duplex => Some(two_sided_duplex),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Binding {
     #[default]
@@ -69,10 +83,18 @@ pub enum Layout {
         order: PageOrder,
         border: bool,
         auto_rotate: bool,
+        /// A custom grid (the Print dialog's Custom pages per sheet): `cols` across and `rows`
+        /// down the sheet whatever its orientation, which is not picked for the grid, so Auto
+        /// prints portrait. A predefined count (`false`, [`Layout::multiple`]) is a grid on a
+        /// portrait sheet that turns to landscape when that suits it.
+        custom: bool,
     },
+    /// `creep` (points, per sheet) moves sheet k's pages toward the fold by `k × creep`, sheet 0
+    /// being the outermost, so the margins match once the nested sheets are folded and trimmed.
     Booklet {
         subset: BookletSubset,
         binding: Binding,
+        creep: f64,
     },
     /// Tile scale (percent), overlap (points), cut marks.
     Poster {
@@ -107,9 +129,23 @@ impl Layout {
                 (c, n.div_ceil(c).max(1))
             }
         };
-        Layout::Multiple { cols, rows, per_sheet: per_sheet.max(1), order: PageOrder::Horizontal, border: false, auto_rotate: true }
+        Layout::Multiple { cols, rows, per_sheet: per_sheet.max(1), order: PageOrder::Horizontal, border: false, auto_rotate: true, custom: false }
+    }
+
+    /// A custom grid of `cols` across by `rows` down, each 1 to [`MAX_GRID`]; every cell holds a
+    /// page. `None` for a count outside that.
+    pub fn grid(cols: usize, rows: usize) -> Option<Layout> {
+        if !(1..=MAX_GRID).contains(&cols) || !(1..=MAX_GRID).contains(&rows) {
+            return None;
+        }
+        // At most 99 × 99, so this cannot overflow.
+        let per_sheet = cols.checked_mul(rows)?;
+        Some(Layout::Multiple { cols, rows, per_sheet, order: PageOrder::Horizontal, border: false, auto_rotate: true, custom: true })
     }
 }
+
+/// The most columns, or rows, a custom pages-per-sheet grid can have.
+pub const MAX_GRID: usize = 99;
 
 /// Acrobat's Comments & Forms choices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -142,6 +178,10 @@ pub struct Settings {
     /// resolution before it is placed on the paper. The engine does the rendering; `impose` is
     /// then given the image-only document.
     pub raster: Option<Raster>,
+    /// Print a selected area (Acrobat's "print selected area"): only this rectangle of the one
+    /// page in `pages`, in that page's display space (points, origin at the bottom-left of the
+    /// page as shown, y up), sized like a page of its own by a [`Layout::Size`] choice.
+    pub area: Option<[f64; 4]>,
 }
 
 /// How pages are rendered when printing as image.
@@ -157,6 +197,14 @@ impl Default for Raster {
     fn default() -> Self {
         Raster { dpi: 300.0, grayscale: false }
     }
+}
+
+/// Whether a print asked to be `grayscale` needs the printer's driver to print in grayscale.
+/// Not when the pages go as grey pictures (`raster` with [`Raster::grayscale`]): they are grey
+/// already, so a driver that keeps no grayscale setting (Microsoft Print to PDF, many inkjets)
+/// still prints them instead of the job being refused (#5806).
+pub fn driver_needs_grayscale(grayscale: bool, raster: Option<Raster>) -> bool {
+    grayscale && !raster.is_some_and(|r| r.grayscale)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -175,6 +223,7 @@ impl Default for Settings {
             content: Content::default(),
             raster: None,
             crops: Vec::new(),
+            area: None,
         }
     }
 }
