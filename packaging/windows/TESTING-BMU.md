@@ -30,6 +30,61 @@ note นี้เขียนให้ Claude ที่รันบนเคร�
 4. **ดูหน้าจอแอปได้:** เปิดแอปด้วย `pdfcraft.exe --control C:\temp\ctl file.pdf` แล้วใช้ `pdfcraft-cli ui --control C:\temp\ctl screenshot --out x.png`
    (คำสั่งอื่นที่ใช้ได้: `state`, `inspect`, `click`, `command`, `key`, `set`, `quit`)
 
+## ทางเลือก: build บน PC เอง (เร็วกว่ารอ GitHub)
+
+build บน GitHub ใช้เวลาราว 1 ชั่วโมงทุกรอบ ถ้า build บน PC เอง ครั้งแรกใช้ราว 20–40 นาที
+ครั้งต่อไป build เฉพาะส่วนที่แก้ เหลือไม่กี่นาที เหมาะกับช่วงทดสอบและแก้บัค
+
+**ตัวที่จะปล่อยขึ้น NAS ต้องมาจาก GitHub เสมอ** เพราะ build จากเครื่องสะอาด เลขรุ่น `0.18.<เลขรอบ>` เรียงต่อกันถูกต้องให้ระบบอัปเดตเปรียบเทียบ
+และรันเทสต์ Windows ครบก่อนแพ็ก ตัวที่ build บน PC ไม่ได้ตั้ง `PDFCRAFT_VERSION` จะได้เลข `0.18.0` **ห้ามเอาขึ้น NAS**
+
+**เตรียมเครื่อง (ครั้งเดียว ถามผู้ใช้ก่อนติดตั้ง):**
+1. **Visual Studio Build Tools:** เลือก workload "Desktop development with C++" (มี MSVC และ Windows SDK ซึ่งมี rc.exe และ signtool.exe)
+2. **Rust:** จาก https://rustup.rs ใช้ toolchain stable แบบ MSVC (ค่าเริ่มต้นบน Windows) ต้องเป็นเวอร์ชันไม่ต่ำกว่า `rust-version` ใน `Cargo.toml` ถ้าเก่ากว่าให้ `rustup update`
+3. **Git** และ **.NET SDK**
+4. **WiX v5:** `dotnet tool install --global wix --version 5.0.2` (ใช้เฉพาะตอนสร้าง .msi)
+5. **ภาษาไทยสำหรับ OCR และฟอนต์ไทยของ Windows** ให้ตรงกับที่ build บน GitHub ใช้ (PowerShell แบบ admin):
+   ```powershell
+   Add-WindowsCapability -Online -Name "Language.OCR~~~th-TH~0.0.1.0"
+   Add-WindowsCapability -Online -Name "Language.Fonts.Thai~~~und-THAI~0.0.1.0"
+   ```
+
+**clone และ build:**
+```powershell
+git clone -b bmu/rebrand https://github.com/Siraphop-IT/pdfcraft.git
+# craft-fonts ต้องเป็น commit เดียวกับที่ build บน GitHub ใช้ (.github/workflows/bmu-windows.yml)
+git clone https://github.com/storytold/craft-fonts.git
+git -C craft-fonts checkout b076417b5880bd4154bd22f00695b1d28c6bea83
+$env:CRAFT_FONTS_DIR = (Resolve-Path craft-fonts).Path
+cd pdfcraft
+```
+**ต้องตั้ง `CRAFT_FONTS_DIR` ทุกครั้งที่ build** ไม่อย่างนั้นแอปจะไม่มี Noto Sans Thai และผลทดสอบแก้ข้อความไทย (ข้อ 3) จะไม่ตรงกับตัวที่ปล่อยจริง
+อยากให้ค่าติดตัวไว้ใช้ `setx CRAFT_FONTS_DIR <path>` แล้วเปิด terminal ใหม่
+
+**รันเพื่อทดสอบ (เร็วสุด ไม่ต้องสร้างตัวติดตั้ง):**
+```powershell
+cargo run --release -p pdfcraft -- "C:\path\file.pdf"
+cargo run --release -p pdfcraft-cli -- text "C:\path\file.pdf" --page 1
+# หรือ build ครั้งเดียวแล้วใช้ไฟล์ใน target\release\ (pdfcraft.exe, pdfcraft-cli.exe)
+cargo build --release -p pdfcraft -p pdfcraft-cli
+```
+
+**สร้าง .msi เหมือนของจริง** (ไฟล์ออกที่ `dist\release\`):
+```powershell
+pwsh packaging/windows/package.ps1 -Arch x64
+```
+ไม่มีกุญแจเซ็นโค้ดก็ไม่เป็นไร สคริปต์จะข้ามการเซ็นและเตือนไว้เฉย ๆ
+
+**รันเทสต์ฝั่ง Windows ชุดเดียวกับบน GitHub:**
+```powershell
+cargo test -p pdfcraft-ocr
+cargo test -p pdfcraft-engine --test windows_ocr --test windows_fonts --test thai_edit_fallback --test thai_comments --test added_text_fonts
+cargo test -p pdfcraft --bin pdfcraft single_instance
+```
+build ทีละ crate ตามที่ `CLAUDE.md` กำหนด อย่ารัน `--workspace` ทั้งหมด เพราะเครื่องจะค้าง
+
+**เวลา pull โค้ดใหม่:** `git pull` แล้ว build ซ้ำ ระบบจะ build เฉพาะส่วนที่เปลี่ยน
+
 ## สิ่งที่ต้องทดสอบ
 
 แต่ละข้อมีที่มา เช่น หมายเลข issue หรือชื่อการแก้ ไว้ให้รู้ว่ากำลังยืนยันอะไร
