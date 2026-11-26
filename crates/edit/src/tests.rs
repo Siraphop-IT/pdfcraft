@@ -10516,3 +10516,21 @@ fn review_inside_scope_group_move_matches_direct_transform_under_outer_scale() {
         }
     }
 }
+
+/// BMU PDF: the editor reads a two-part Thai sara am as one character, as copied text does: its
+/// second half, marked `/ActualText` U+FFFD by InDesign, adds nothing, so a paragraph opens as
+/// "สำหรับ" rather than "สำ�หรับ", which no font can save back.
+#[test]
+fn the_editor_reads_a_two_part_thai_sara_am_as_one_character() {
+    let span = |text: &str, glyph: &str| {
+        let hex: String = text.encode_utf16().map(|u| format!("{u:04X}")).collect();
+        format!("/Span <</ActualText <FEFF{hex}>>> BDC ({glyph}) Tj EMC")
+    };
+    let body = [span("สำ", "ab"), span("\u{FFFD}", "c"), span("หรับ", "defg")].join(" ");
+    let doc = text_page(&format!("BT /F1 12 Tf 72 700 Td {body} ET"));
+    for doc in [&doc, &reopen(&doc)] {
+        let lines = text::text_lines(doc, 0).unwrap();
+        assert_eq!(lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["สำหรับ"]);
+        assert_eq!(text::text_blocks(doc, 0).unwrap()[0].editor_text, "สำหรับ");
+    }
+}

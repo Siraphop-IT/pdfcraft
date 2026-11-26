@@ -209,6 +209,15 @@ fn control_box(path: &BezPath, transform: Affine) -> Option<Rect> {
 }
 
 impl TextDevice {
+    /// The text of the glyph drawn last, in the replacement being collected if one is open.
+    fn last_text(&self) -> Option<&str> {
+        match &self.actual {
+            Some((_, _, drawn)) => drawn.last(),
+            None => self.glyphs.last(),
+        }
+        .map(|(_, _, glyph)| glyph.text.as_str())
+    }
+
     pub(super) fn new() -> Self {
         TextDevice {
             glyphs: Vec::new(),
@@ -239,7 +248,14 @@ impl TextDevice {
     /// that marks no glyph reads where it paints, as far as that can be seen: words drawn as
     /// outlines or pictures.
     fn end_actual_text(&mut self) {
-        let Some((_, text, mut drawn)) = self.actual.take() else { return };
+        let Some((_, mut text, mut drawn)) = self.actual.take() else { return };
+        // BMU PDF: InDesign marks the second half of a Thai glyph drawn in two parts (sara aa of
+        // sara am, in the legacy Thai fonts of government forms) with `/ActualText` U+FFFD, the
+        // character it can't name: the first half already carries the character, so this span
+        // stands for no text rather than a replacement character ("สำ�หรับ").
+        if pdfcraft_fonts::pdf::thai_second_half(&text, self.last_text().and_then(|t| t.chars().last())) {
+            text.clear();
+        }
         let painted = self.painted.take();
         let paint_filtered = std::mem::take(&mut self.paint_filtered);
         let paint_cropped = std::mem::take(&mut self.paint_cropped);
@@ -448,6 +464,13 @@ impl<'a> Device<'a> for TextDevice {
             }
         };
         if !replaced && text.chars().all(char::is_control) {
+            return;
+        }
+        // BMU PDF: a glyph the font maps to U+FFFD right after a Thai character is the other half of
+        // a Thai glyph the font draws in two parts (sara am as nikhahit and sara aa, in the legacy
+        // Thai fonts of government forms: "สำ�หรับ"). The first half already carries the character,
+        // so this one adds no text, rather than a replacement character in copied and found text.
+        if !replaced && pdfcraft_fonts::pdf::thai_second_half(&text, self.last_text().and_then(|t| t.chars().last())) {
             return;
         }
         // Glyph space → view space. Glyph space uses 1000 units per em for outline glyphs; the em

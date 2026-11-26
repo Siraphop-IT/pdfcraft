@@ -2831,3 +2831,24 @@ fn an_unattached_alphabetic_mark_reads_with_the_glyphs_at_its_place() {
     let text = layout(v).plain_text();
     assert_eq!(text, "שלום\u{345}ab");
 }
+
+/// BMU PDF: InDesign draws a legacy Thai font's sara am in two parts and marks the second (the
+/// sara aa) with `/ActualText` U+FFFD, the character it can't name, as the Revenue Department's
+/// forms do; copied and found text read "สำ�หรับ". That half adds no text; so does a sara aa
+/// glyph right after sara am. A U+FFFD after Latin text stays.
+#[test]
+fn the_second_half_of_a_two_part_thai_glyph_adds_no_text() {
+    let span = |hex: &str, glyph: &str| format!("/Span <</ActualText <FEFF{hex}>>> BDC ({glyph}) Tj EMC");
+    let page = |spans: &[(&str, &str)]| {
+        let body: String = spans.iter().map(|(hex, glyph)| span(hex, glyph)).collect::<Vec<_>>().join(" ");
+        format!("BT /F1 20 Tf 1 0 0 1 100 150 Tm {body} ET")
+    };
+    let pdf = marked_pages(&[
+        &page(&[("0E2A0E33", "ab"), ("FFFD", "c"), ("0E2B", "d")]),
+        &page(&[("0E2A0E33", "ab"), ("0E32", "c"), ("0E2B", "d")]),
+        &page(&[("0041", "a"), ("FFFD", "c")]),
+    ]);
+    assert_eq!(marked_text(&pdf, 0).plain_text(), "สำห", "ActualText U+FFFD after Thai");
+    assert_eq!(marked_text(&pdf, 1).plain_text(), "สำห", "sara aa right after sara am");
+    assert_eq!(marked_text(&pdf, 2).plain_text(), "A\u{FFFD}", "after Latin it stays");
+}

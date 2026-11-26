@@ -897,7 +897,11 @@ impl Metrics {
     pub fn encode(&self, text: &str) -> Option<Vec<u8>> {
         // The lowest code showing each wanted character. Explicit entries and the encoding are
         // checked one by one; each range is asked for the wanted characters it can show.
-        let wanted: HashSet<char> = text.chars().collect();
+        let mut wanted: HashSet<char> = text.chars().collect();
+        // BMU PDF: sara aa too, for a sara am the font draws in two parts (see below).
+        if wanted.contains(&SARA_AM) {
+            wanted.insert(SARA_AA);
+        }
         let mut reverse: HashMap<char, u32> = HashMap::new();
         for &ch in &wanted {
             if let Some(&code) = self.explicit_reverse.get(&ch) {
@@ -911,14 +915,40 @@ impl Metrics {
                 }
             }
         }
-        let mut out = Vec::with_capacity(text.len() * self.code_len);
+        // BMU PDF: the legacy Thai fonts of government forms draw sara am in two parts, a
+        // zero-width nikhahit mapped to ำ and the sara aa beside it (whose text is then left out
+        // or marked U+FFFD). Showing ำ there takes both, or the word reads "สํหรับ"; without a
+        // sara aa to add, the font can't show it, and the caller substitutes another.
+        let split_am = reverse.get(&SARA_AM).is_some_and(|&code| self.width(code).abs() < 0.05);
+        let sara_aa = reverse.get(&SARA_AA).copied();
+        if split_am && sara_aa.is_none() {
+            return None;
+        }
+        let mut out = Vec::with_capacity(text.len().saturating_mul(self.code_len));
+        let width = self.code_len.clamp(1, 4);
+        let mut push = |code: u32| out.extend_from_slice(&code.to_be_bytes()[4 - width..]);
         for ch in text.chars() {
-            let code = *reverse.get(&ch)?;
-            let bytes = code.to_be_bytes();
-            out.extend_from_slice(&bytes[4 - self.code_len.clamp(1, 4)..]);
+            push(*reverse.get(&ch)?);
+            if ch == SARA_AM && split_am {
+                push(sara_aa?);
+            }
         }
         Some(out)
     }
+}
+
+/// Thai sara am and sara aa (see [`Metrics::encode`]).
+const SARA_AM: char = '\u{0E33}';
+const SARA_AA: char = '\u{0E32}';
+
+/// BMU PDF: whether a glyph whose text is `text`, drawn right after text ending in `prev`, is the
+/// second half of a Thai glyph a legacy font draws in two parts, and so adds no text of its own:
+/// U+FFFD (the producer's mark for a glyph it can't name) after Thai, or sara aa right after sara
+/// am, which Thai never writes (the font draws ำ as a nikhahit and a sara aa; see
+/// [`Metrics::encode`]). Text extraction and the editor both read text through it.
+pub fn thai_second_half(text: &str, prev: Option<char>) -> bool {
+    let Some(prev) = prev else { return false };
+    (text == "\u{FFFD}" && matches!(u32::from(prev), 0x0E00..=0x0E7F)) || (text.chars().eq(std::iter::once(SARA_AA)) && prev == SARA_AM)
 }
 
 /// Most UTF-16 units kept from one ToUnicode destination: the CMap format allows destinations of up

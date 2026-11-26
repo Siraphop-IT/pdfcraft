@@ -795,3 +795,54 @@ fn low_codes_resolve_to_the_covering_range() {
     assert_eq!(covered, [5, 6, 7, 100, 101]);
     assert_eq!((u.covering(0xFFFF).is_some(), u.covering(0x1_0001).is_some(), u.covering(0x1_0002).is_none()), (true, true, true));
 }
+
+/// A Thai composite subset: codes 1 to 4 show ส ำ า ห, with `am_width` (thousandths of an em) for
+/// the ำ glyph, or without the า glyph.
+fn thai_subset(am_width: i64, with_aa: bool) -> Metrics {
+    let mut doc = Document::new_empty();
+    let map = if with_aa { "<0001> <0E2A> <0002> <0E33> <0003> <0E32> <0004> <0E2B>" } else { "<0001> <0E2A> <0002> <0E33> <0004> <0E2B>" };
+    let count = if with_aa { 4 } else { 3 };
+    let cmap =
+        format!("/CIDInit /ProcSet findresource begin 1 begincodespacerange <0000> <FFFF> endcodespacerange {count} beginbfchar {map} endbfchar end");
+    let tu = doc.add(Object::Stream(Stream::from_raw(Dict::new(), cmap.into_bytes())));
+    let mut desc = Dict::new();
+    desc.set(b"Subtype".to_vec(), Object::name("CIDFontType2"));
+    let widths = [560, am_width, 450, 560].map(Object::Int).to_vec();
+    desc.set(b"W".to_vec(), Object::Array(vec![Object::Int(1), Object::Array(widths)]));
+    let f = font(
+        &mut doc,
+        vec![
+            ("Subtype", Object::name("Type0")),
+            ("BaseFont", Object::name("ABCDEF+TFPimpakarn-Bold")),
+            ("Encoding", Object::name("Identity-H")),
+            ("DescendantFonts", Object::Array(vec![Object::Dict(desc)])),
+            ("ToUnicode", Object::Ref(tu)),
+        ],
+    );
+    Metrics::from_dict(&doc, &f)
+}
+
+/// BMU PDF: a legacy Thai font draws sara am in two parts, a zero-width nikhahit mapped to ำ and
+/// a sara aa beside it. Typed ำ takes both, or the word drew as "สํหรับ"; a font whose ำ is a whole
+/// glyph keeps one code, and one with a two-part ำ but no sara aa can't show it at all.
+#[test]
+fn a_two_part_sara_am_is_encoded_with_its_sara_aa() {
+    assert_eq!(thai_subset(0, true).encode("สำห").as_deref(), Some(&[0, 1, 0, 2, 0, 3, 0, 4][..]), "nikhahit, then sara aa");
+    assert_eq!(thai_subset(0, true).encode("ส").as_deref(), Some(&[0, 1][..]), "text without ำ is unchanged");
+    assert_eq!(thai_subset(450, true).encode("สำห").as_deref(), Some(&[0, 1, 0, 2, 0, 4][..]), "a whole ำ glyph");
+    assert_eq!(thai_subset(0, false).encode("สำห"), None, "no sara aa to complete it");
+    assert_eq!(thai_subset(0, false).encode("สห").as_deref(), Some(&[0, 1, 0, 4][..]));
+}
+
+/// The second half of a two-part Thai glyph adds no text: U+FFFD after Thai, or sara aa right
+/// after sara am. Anywhere else both are text.
+#[test]
+fn the_second_half_of_a_two_part_thai_glyph_adds_no_text() {
+    assert!(thai_second_half("\u{FFFD}", Some('ส')));
+    assert!(thai_second_half("\u{FFFD}", Some('ำ')));
+    assert!(thai_second_half("า", Some('ำ')));
+    assert!(!thai_second_half("า", Some('ส')), "sara aa after a consonant is a letter");
+    assert!(!thai_second_half("\u{FFFD}", Some('a')), "U+FFFD after Latin stays");
+    assert!(!thai_second_half("\u{FFFD}", None));
+    assert!(!thai_second_half("าา", Some('ำ')));
+}

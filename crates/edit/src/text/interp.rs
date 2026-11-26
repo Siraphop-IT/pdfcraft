@@ -537,7 +537,11 @@ impl MarkedContent {
                 // bidi recovery. Word and Chrome also wrap Latin ligatures mid-word.
                 first.logical_order = logical.chars().any(crate::bidi::is_rtl);
                 first.actual_text = true;
-                first.text = logical;
+                // BMU PDF: InDesign marks the second half of a Thai glyph drawn in two parts (sara
+                // aa of sara am, in legacy Thai fonts) with ActualText U+FFFD; the first half
+                // already carries the character, so this span shows no text ("สำ�หรับ").
+                let thai_half = pdfcraft_fonts::pdf::thai_second_half(&logical, shown.last().and_then(|s| s.text.chars().last()));
+                first.text = if thai_half { String::new() } else { logical };
                 first.start_x = first.rect[0];
                 first.end_x = first.rect[2];
                 first.end_y = first.baseline;
@@ -612,7 +616,11 @@ fn show_text(op: &Op, i: usize, state: &mut TextRunState<'_>) -> Result<(), Edit
                     glyph_count = glyph_count.saturating_add(1);
                     let shown = m.text_of(code);
                     let blank = m.is_space(code, len) || shown.as_deref().is_some_and(|t| !t.is_empty() && t.chars().all(char::is_whitespace));
+                    // BMU PDF: the second half of a Thai glyph a legacy font draws in two parts (sara
+                    // am as nikhahit and sara aa) adds no text; the first half carries the character.
+                    let thai_half = shown.as_deref().is_some_and(|t| pdfcraft_fonts::pdf::thai_second_half(t, text.chars().last()));
                     match shown {
+                        Some(_) if thai_half => {}
                         Some(t) => {
                             carry.text_left = carry
                                 .text_left
