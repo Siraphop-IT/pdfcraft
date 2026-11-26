@@ -672,7 +672,21 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             a11y::move_tag(doc, *object, *anchor, *placement).map_err(|e| EditError::Accessibility(e.to_string()))?;
         }
         Edit::EditTextLine { page, line, text } => {
-            pdfcraft_edit::replace_line(doc, *page, *line, text)?;
+            let mut attempt = doc.clone();
+            match pdfcraft_edit::replace_line(&mut attempt, *page, *line, text) {
+                Ok(_) => *doc = attempt,
+                // BMU PDF: Thai the line's own font can't draw takes the paragraph's Thai fallback.
+                Err(_) if text.chars().any(|c| matches!(u32::from(c), 0x0E00..=0x0E7F)) => {
+                    *doc = crate::text_fonts::thai_line_rewrite(doc, *page, *line, text).ok_or_else(|| {
+                        EditError::Invalid(
+                            "this line's font can't draw that Thai text, and its paragraph mixes fonts (a bold part, say); \
+                             edit the whole paragraph instead and choose Noto Sans Thai or an installed Thai font for it"
+                                .into(),
+                        )
+                    })?;
+                }
+                Err(e) => return Err(e.into()),
+            }
         }
         Edit::SetFieldScript { name, event, script } => {
             pdfcraft_forms::set_field_script(doc, name, event, script.as_deref())?;

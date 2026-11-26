@@ -175,6 +175,40 @@ fn installed() -> &'static [FontFile] {
     FONTS.get_or_init(|| discover(&installed_directories()))
 }
 
+/// BMU PDF: replace line `line` of `page` with Thai its own font can't draw, as a paragraph edit
+/// of that line would ([`thai_rewrite`]): its paragraph rewritten with the line's text in it
+/// replaced, in the same family installed here or in the bundled Thai face. A one-line edit has
+/// no Thai fallback of its own (the generated fallback faces draw one glyph per character, which
+/// can't place Thai vowels and tone marks), and fell back to a Japanese face that has no Thai.
+/// The paragraph is rewritten in one font, so only a paragraph all in the line's own font takes
+/// it: in one that mixes fonts (a bold amount after a regular label) the rest would lose its style.
+/// `None` then, or when the line isn't one span of its paragraph, or neither face can draw the
+/// text; the caller keeps the line edit's own error.
+pub(crate) fn thai_line_rewrite(doc: &pdfcraft_cos::Document, page: usize, line: usize, text: &str) -> Option<pdfcraft_cos::Document> {
+    let lines = pdfcraft_edit::text_lines(doc, page).ok()?;
+    let target = lines.get(line)?;
+    let blocks = pdfcraft_edit::text_blocks(doc, page).ok()?;
+    let (index, block) = blocks.iter().enumerate().find(|(_, b)| b.lines.contains(&line))?;
+    let one_font = block.lines.iter().all(|l| {
+        lines.get(*l).is_some_and(|other| {
+            pdfcraft_edit::strip_subset_tag(&other.base_font) == pdfcraft_edit::strip_subset_tag(&target.base_font) && other.bold == target.bold
+        })
+    });
+    if !one_font {
+        return None;
+    }
+    let mut spans = block.spans.iter().filter(|(_, l)| *l == line);
+    let (range, _) = spans.next()?;
+    if spans.next().is_some() {
+        return None;
+    }
+    let before = block.editor_text.get(..range.start)?;
+    let after = block.editor_text.get(range.end..)?;
+    let draft = format!("{before}{}{after}", text.replace(['\n', '\r'], " "));
+    let style = pdfcraft_edit::BlockStyle { bold: Some(target.bold), ..pdfcraft_edit::BlockStyle::default() };
+    thai_rewrite(doc, page, index, &draft, &style)
+}
+
 /// BMU PDF: rewrite paragraph `block` of `page` in Thai its own font can't draw (a subset of
 /// Cordia New, say), the way a Thai office expects rather than with an error: in the same family
 /// installed on this machine, else in the bundled Thai face (Noto Sans Thai, when the build has
