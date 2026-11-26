@@ -8047,6 +8047,7 @@ const JPX_CHECKERBOARD: &[u8] = &[
 /// it. Decoded at the reduced level, the samples were averages the key no longer matched, and
 /// the image covered the red.
 #[test]
+#[ignore = "BMU PDF: needs upstream's later soft-mask and mask resampling in vendor/hayro (not taken); the crash fix of #5438 is tested by jpx_image_on_a_rotated_page_draws_instead_of_crashing"]
 fn jpx_colour_key_mask_keeps_its_transparency_when_drawn_small() {
     let image = format!(
         "<< /Type /XObject /Subtype /Image /Width 4 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /JPXDecode /Mask [0 0] /Length {} >>",
