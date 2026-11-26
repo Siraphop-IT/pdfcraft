@@ -287,6 +287,25 @@ fn the_palette_lists_commands_with_shortcuts_and_runs_them() {
     assert_eq!(doc.can_undo(), Some("Rotate page"));
 }
 
+/// The rail's rotate button turns the page itself (`/Rotate`, kept by Save), not only the view,
+/// so a rotation made there is still there when the file is opened again.
+#[test]
+fn the_rail_rotate_button_rotates_the_page_not_the_view() {
+    let mut h = harness();
+    h.get_by_label("Rotate page clockwise").click();
+    h.run_steps(3);
+    let app = h.state();
+    assert_eq!(app.views[0].rotation, 0, "the view is not turned");
+    let doc = app.session.get(app.views[0].id).unwrap();
+    assert_eq!(doc.info.pages.iter().map(|p| p.rotation).collect::<Vec<_>>(), [90, 0, 0], "the current page is");
+    assert!(doc.dirty, "a page rotation is an edit to save");
+    let saved = app.session.save_bytes(app.views[0].id).unwrap();
+    let mut reopened = PdfCraftApp::new();
+    reopened.open_bytes("doc.pdf", None, saved.to_vec()).unwrap();
+    let id = reopened.views[0].id;
+    assert_eq!(reopened.session.get(id).unwrap().info.pages[0].rotation, 90, "and it survives a save and reopen");
+}
+
 #[test]
 fn palette_arrow_keys_select_results_and_enter_runs_the_selection() {
     let mut h = harness();
@@ -478,7 +497,7 @@ fn view_menu_and_tooltips_write_shortcuts_for_the_platform() {
     assert_eq!(h.query_all_by_label_contains("Fit visible").count(), 1, "View lists Fit visible once");
 
     let h = view_menu(OperatingSystem::Mac);
-    h.get_by_label("Rotate view clockwise (⇧⌘+)");
+    h.get_by_label("Zoom in (⌘+)");
     assert_eq!(h.query_all_by_label_contains("Ctrl+").count(), 0, "no Ctrl+ on macOS");
 }
 

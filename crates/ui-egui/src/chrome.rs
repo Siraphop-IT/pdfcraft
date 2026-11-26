@@ -633,6 +633,7 @@ pub fn right_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     items.push(item(RightPanel::Tags, "tag", "Tags", None));
     let view = &mut app.views[index];
     let mut page_display = None;
+    let mut rotate_pages = false;
     let rail = Rail::new(egui::Id::unique("rail"))
         .edge(app.side_panels.rail_edge())
         .width(49.0)
@@ -656,9 +657,11 @@ pub fn right_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                         rail_view_menu(ui, view)
                     })
                     .and_then(|r| r.inner);
-                let tip = crate::commands::key_tip(ui.ctx(), tl!("Rotate view clockwise ({key})"), crate::commands::ROTATE_CW);
-                if icons::button(ui, "rotate-cw", 32.0, false, &tip).clicked() {
-                    view.rotate_view(true);
+                // Turns the pages themselves (`/Rotate`, saved with the file), not just the view:
+                // a rotation made here should still be there when the file is opened again.
+                // View ▸ Rotate View keeps the display-only turn.
+                if icons::button(ui, "rotate-cw", 32.0, false, tl!("Rotate page clockwise")).clicked() {
+                    rotate_pages = true;
                 }
                 // Not `columns-2` while fitting the page: that is the two-page view's icon.
                 let fit_icon = if view.fit == Fit::Width { "maximize" } else { "maximize-2" };
@@ -774,6 +777,9 @@ pub fn right_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
     if let Some(id) = page_display {
         app.execute(id);
+    }
+    if rotate_pages {
+        app.execute("page.rotate");
     }
 }
 
