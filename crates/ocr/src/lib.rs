@@ -7,9 +7,10 @@
 //! searchable image (Acrobat's "Searchable Image (Exact)": the image is left untouched).
 //!
 //! The models read the Latin alphabet (English and other languages written without accents).
-//! On Windows, other languages (Thai among them) are read by Windows' own recogniser
-//! ([`Ocr::for_language`], `Windows.Media.Ocr`) when that language is added in Windows; their
-//! words go into the text layer in [`UNICODE_FONT`], a font without glyphs.
+//! Thai is read by Tesseract ([`tesseract`]: BMU PDF's Windows packages ship it; elsewhere an
+//! installed one), since Windows has no Thai text recognition to offer. On Windows, the other
+//! languages added in Windows are read by Windows' own recogniser (`Windows.Media.Ocr`). Words
+//! outside WinAnsi go into the text layer in [`UNICODE_FONT`], a font without glyphs.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -20,6 +21,8 @@ use rten_imageproc::{RectF, RotatedRect};
 mod pitch;
 mod tiles;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod tesseract;
 #[cfg(target_os = "windows")]
 mod windows_ocr;
 
@@ -28,6 +31,8 @@ pub use pdfcraft_fonts::helvetica_width;
 /// The model files, as named in ATTRIBUTION.toml.
 pub const DETECTION_MODEL: &str = "text-detection.onnx";
 pub const RECOGNITION_MODEL: &str = "text-recognition.onnx";
+/// Tesseract's Thai data, fetched into the models folder with the others; Tesseract reads it there.
+pub const THAI_DATA: &str = "tha.traineddata";
 
 /// The recognition model's alphabet, as it was trained (ocrs-models' `DEFAULT_ALPHABET`): its
 /// output classes follow this order. The ocrs crate's own copy has an `E` where the training had
@@ -52,6 +57,9 @@ pub enum OcrError {
     /// Windows can't read this language: its text recognition isn't installed.
     #[error("Windows can't read \"{0}\" text: add the language in Settings ▸ Time & language ▸ Language & region")]
     LanguageNotInstalled(String),
+    /// A language only Tesseract reads, without a Tesseract that has its data.
+    #[error("text recognition for \"{0}\" isn't installed (reinstall BMU PDF)")]
+    TesseractMissing(String),
 }
 
 /// Where the two model files are.
@@ -130,28 +138,59 @@ pub struct Ocr {
 
 enum Backend {
     Ocrs(Box<ocrs::OcrEngine>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Tesseract(tesseract::Tesseract),
     #[cfg(target_os = "windows")]
     Windows(windows_ocr::WindowsOcr),
 }
 
-/// The languages Windows' own recogniser reads on this machine, `(tag, name)`; none elsewhere.
+/// The primary language subtag of a code or tag: `th` for `th-TH`.
+#[cfg(not(target_arch = "wasm32"))]
+fn primary(tag: &str) -> &str {
+    tag.split(['-', '_']).next().unwrap_or(tag)
+}
+
+/// The languages read on this machine besides the models', `(tag, name)`: Tesseract's (Thai),
+/// then Windows' own recogniser's, less those Tesseract already reads.
 pub fn system_languages() -> Vec<(String, String)> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let out = tesseract::Install::get().map(tesseract::Install::offered).unwrap_or_default();
+    #[cfg(target_arch = "wasm32")]
+    let out: Vec<(String, String)> = Vec::new();
     #[cfg(target_os = "windows")]
-    return windows_ocr::languages();
-    #[cfg(not(target_os = "windows"))]
-    Vec::new()
+    let out = {
+        let mut out = out;
+        let windows: Vec<(String, String)> = windows_ocr::languages()
+            .into_iter()
+            .filter(|(tag, _)| !out.iter().any(|(have, _)| primary(have).eq_ignore_ascii_case(primary(tag))))
+            .collect();
+        out.extend(windows);
+        out
+    };
+    out
 }
 
 impl Ocr {
-    /// The recogniser for `language`: the models for a code in [`LANGUAGES`], else Windows' own
-    /// recogniser for that language (a tag from [`system_languages`]).
+    /// The recogniser for `language`: the models for a code in [`LANGUAGES`]; Tesseract for one
+    /// in [`tesseract::LANGUAGES`] when it is there; else Windows' own recogniser for that language
+    /// (a tag from [`system_languages`]).
     pub fn for_language(language: &str) -> Result<Ocr, OcrError> {
         if LANGUAGES.iter().any(|(code, _)| *code == language) {
             return Self::find();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(t) = tesseract::Tesseract::new(language) {
+            return Ok(Ocr { backend: Backend::Tesseract(t), detector_input: None });
+        }
         #[cfg(target_os = "windows")]
-        return Ok(Ocr { backend: Backend::Windows(windows_ocr::WindowsOcr::new(language)?), detector_input: None });
-        #[cfg(not(target_os = "windows"))]
+        if let Ok(w) = windows_ocr::WindowsOcr::new(language) {
+            return Ok(Ocr { backend: Backend::Windows(w), detector_input: None });
+        }
+        // A language only Tesseract reads says so, not "add it in Windows".
+        #[cfg(not(target_arch = "wasm32"))]
+        if tesseract::LANGUAGES.iter().any(|(code, _, _)| primary(code).eq_ignore_ascii_case(primary(language))) {
+            return Err(OcrError::TesseractMissing(language.to_string()));
+        }
         Err(OcrError::LanguageNotInstalled(language.to_string()))
     }
 
@@ -179,10 +218,12 @@ impl Ocr {
         if width == 0 || height == 0 || pixels.is_empty() {
             return Err(OcrError::EmptyImage);
         }
-        // One arm off Windows, where Windows' recogniser isn't built.
-        #[cfg_attr(not(target_os = "windows"), expect(clippy::infallible_destructuring_match))]
+        // One arm on the web, where neither Tesseract nor Windows' recogniser is built.
+        #[cfg_attr(target_arch = "wasm32", expect(clippy::infallible_destructuring_match))]
         let engine = match &self.backend {
             Backend::Ocrs(engine) => engine,
+            #[cfg(not(target_arch = "wasm32"))]
+            Backend::Tesseract(t) => return t.recognize(pixels, width, height),
             #[cfg(target_os = "windows")]
             Backend::Windows(w) => return w.recognize(pixels, width, height),
         };

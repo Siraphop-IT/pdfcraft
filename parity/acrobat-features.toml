@@ -6857,8 +6857,8 @@ milestone = "M10"
 status = "partial"
 commands = ["ocr.recognize"]
 tools = ["ocr_recognize", "ocr_status"]
-evidence = ["crates/engine/tests/windows_ocr.rs::windows_recognises_a_rendered_page", "crates/engine/tests/it/ocr_edit.rs::thai_ocr_words_read_back_as_thai"]
-notes = "Two engines chosen by language: the ocrs models (English) and, on Windows, Windows.Media.Ocr (any language added in Windows, Thai included). No Tesseract, no macOS Vision engine yet."
+evidence = ["crates/engine/tests/windows_ocr.rs::windows_recognises_a_rendered_page", "crates/engine/tests/it/ocr_edit.rs::thai_ocr_words_read_back_as_thai", "crates/engine/tests/thai_ocr.rs::a_thai_scan_becomes_searchable_thai", "crates/ocr/src/tesseract.rs::tests"]
+notes = "Three engines chosen by language: the ocrs models (English); Tesseract for Thai (BMU PDF's Windows packages ship a static tesseract.exe and the tessdata_best Thai model; elsewhere an installed tesseract), since Windows has no Thai OCR capability to add; and, on Windows, Windows.Media.Ocr for the other languages added in Windows. Thai only through Tesseract so far (no other Tesseract languages offered); its accuracy on real office scans is not yet measured. No macOS Vision engine yet."
 
 [[feature]]
 id = "ocr.ocr-web"

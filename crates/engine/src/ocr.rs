@@ -18,8 +18,8 @@ use crate::{DocId, Edit, EditError, Session};
 pub struct OcrSettings {
     /// Resolution pages are rendered at for recognition (Acrobat's "Downsample to" choices).
     pub dpi: f32,
-    /// Language code from [`languages`]: `en` is read by the models (the Latin alphabet), any
-    /// other by Windows' own recogniser.
+    /// Language code from [`languages`]: `en` is read by the models (the Latin alphabet), `th`
+    /// by Tesseract, any other by Windows' own recogniser.
     pub language: String,
     /// Leave pages that already have text alone (Acrobat reports "page contains renderable
     /// text" and skips them). When `false`, such pages are read too (a picture on a page that
@@ -95,8 +95,29 @@ pub fn engine_for(language: &str) -> Result<Arc<Ocr>, String> {
     Ok(o)
 }
 
-/// The languages text can be recognised in, `(code, name)`: the models' (English), then the ones
-/// Windows reads on this machine (English variants left out: the models read those).
+/// Whether `language` is read by Tesseract here (Thai, with the Tesseract BMU PDF ships).
+pub fn reads_with_tesseract(language: &str) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return pdfcraft_ocr::tesseract::Install::get().is_some_and(|t| t.reads(language).is_some());
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = language;
+        false
+    }
+}
+
+/// The Tesseract in use, when there is one: its program and its language data folder (`None`:
+/// the program's own default).
+pub fn tesseract_install() -> Option<(std::path::PathBuf, Option<std::path::PathBuf>)> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return pdfcraft_ocr::tesseract::Install::get().map(|t| (t.program.clone(), t.tessdata.clone()));
+    #[cfg(target_arch = "wasm32")]
+    None
+}
+
+/// The languages text can be recognised in, `(code, name)`: the models' (English), then those
+/// Tesseract (Thai) and Windows read on this machine (English variants left out: the models read
+/// those).
 pub fn languages() -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = LANGUAGES.iter().map(|(c, n)| ((*c).to_string(), (*n).to_string())).collect();
     out.extend(system_languages().into_iter().filter(|(tag, _)| !tag.eq_ignore_ascii_case("en") && !tag.to_ascii_lowercase().starts_with("en-")));
@@ -109,7 +130,7 @@ pub fn available() -> bool {
 }
 
 /// Whether text in `language` can be recognised here: the models are installed (English), or
-/// Windows reads it.
+/// Tesseract or Windows reads it.
 pub fn available_for(language: &str) -> bool {
     if LANGUAGES.iter().any(|(c, _)| *c == language) {
         return available();

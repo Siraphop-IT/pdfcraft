@@ -96,14 +96,20 @@ Assert-Equal $manufacturer[0] 'BMU' 'MSI manufacturer'
 # Check the compiled File table, not only the WiX source, so a staging or component-group mistake
 # cannot silently omit the licences.
 $fontNotices = @()
+$fileNames = @()
 $fileView = $Database.OpenView('SELECT `FileName` FROM `File`')
 try {
   [void] $fileView.Execute()
   while ($record = $fileView.Fetch()) {
     $name = $record.StringData(1)
+    $fileNames += $name
     if ($name -like '*OFL-*') { $fontNotices += $name }
   }
 } finally { [void] $fileView.Close() }
+# Thai OCR: Tesseract, its licences, and its Thai model (a FileName is "SHORT|long.name" or "name").
+foreach ($want in 'tesseract.exe', 'NOTICE.txt', 'tesseract.txt', 'tha.traineddata', 'tha.traineddata.LICENCE.txt') {
+  if (-not ($fileNames | Where-Object { ($_ -split '\|')[-1] -eq $want })) { throw "the MSI carries no $want (Thai OCR)" }
+}
 if ($CraftFontLicences -eq 1 -and $fontNotices.Count -eq 0) {
   throw 'the MSI carries no craft-font OFL notices'
 }

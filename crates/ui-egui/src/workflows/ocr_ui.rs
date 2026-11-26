@@ -38,11 +38,12 @@ impl Default for OcrDraft {
     }
 }
 
-/// How to make Thai readable, shown only in the Thai interface (so it is written in Thai rather
-/// than kept in every catalog): Windows reads the languages added in its settings.
-const THAI_OCR_HINT: &str = "หากต้องการ OCR ภาษาไทย ให้เพิ่มภาษาไทยใน Windows: Settings ▸ Time & language ▸ Language & region แล้วเปิดหน้าต่างนี้ใหม่";
+/// Why Thai is missing, shown only in the Thai interface (so it is written in Thai rather than
+/// kept in every catalog): Thai is read by the Tesseract BMU PDF installs, not by Windows (which
+/// has no Thai text recognition), so a missing Thai means a damaged or partial install.
+const THAI_OCR_HINT: &str = "ไม่พบตัวอ่าน OCR ภาษาไทย (Tesseract) ที่มากับ BMU PDF กรุณาติดตั้ง BMU PDF ใหม่";
 
-/// Thai when the interface is in Thai and Windows reads Thai, else English (the models).
+/// Thai when the interface is in Thai and Thai can be read, else English (the models).
 fn default_language() -> String {
     if crate::i18n::current().code() == "th"
         && let Some((tag, _)) = pdfcraft_engine::ocr::languages().into_iter().find(|(tag, _)| tag == "th" || tag.starts_with("th-"))
@@ -164,7 +165,7 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) -> (boo
         ui.add(crate::widgets::checkbox(&mut d.text_pages, tl!("Also recognize pages that already have text")))
             .on_hover_text(tl!("Pictures on those pages are recognized too; words already in the page's text are not added again"));
     });
-    // Thai is read by Windows' recogniser, which reads the languages added in Windows.
+    // Thai is read by the Tesseract the Windows packages install beside the app.
     if cfg!(target_os = "windows") && crate::i18n::current().code() == "th" && !languages.iter().any(|(code, _)| code.starts_with("th")) {
         ui.label(egui::RichText::new(THAI_OCR_HINT).small().color(t.text_muted));
         ui.add_space(6.0);

@@ -94,11 +94,20 @@ impl Automation {
         let langs: Vec<Value> = ocr::languages()
             .into_iter()
             .map(|(c, n)| {
-                let engine = if ocr::LANGUAGES.iter().any(|(m, _)| *m == c) { "models" } else { "windows" };
+                let engine = if ocr::LANGUAGES.iter().any(|(m, _)| *m == c) {
+                    "models"
+                } else if ocr::reads_with_tesseract(&c) {
+                    "tesseract"
+                } else {
+                    "windows"
+                };
                 json!({ "code": c, "name": n, "engine": engine, "available": ocr::available_for(&c) })
             })
             .collect();
-        Ok(json!({ "available": ocr::available(), "search_dirs": dirs, "languages": langs }))
+        let tesseract = ocr::tesseract_install().map(
+            |(program, tessdata)| json!({ "program": program.to_string_lossy(), "tessdata": tessdata.map(|d| d.to_string_lossy().into_owned()) }),
+        );
+        Ok(json!({ "available": ocr::available(), "search_dirs": dirs, "languages": langs, "tesseract": tesseract }))
     }
 }
 
