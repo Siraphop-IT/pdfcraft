@@ -41,9 +41,18 @@ Releases up to 0.18.0 installed for all users into `C:\Program Files\BMU PDF`. W
 cannot turn that into a per-user copy, and the new installer refuses to install beside it
 ("BMU PDF is installed for all users on this computer…"). On each PC, once:
 
-1. An administrator uninstalls **BMU PDF** in Settings ▸ Apps (or
-   `msiexec /x "bmu-pdf-0.18.0-windows-x64.msi"`). Documents, settings and signatures stay: they
-   are kept in the user's profile, not in Program Files.
+1. An administrator uninstalls **BMU PDF** in Settings ▸ Apps. Documents, settings and signatures
+   stay: they are kept in the user's profile, not in Program Files. The 0.18.0 installer is no
+   longer kept anywhere, so `msiexec /x` cannot be given it; to uninstall from a script, run this in
+   an administrator PowerShell. It removes only the all-users copy (context 4 is per-machine),
+   never a per-user one:
+
+   ```powershell
+   $msi = New-Object -ComObject WindowsInstaller.Installer
+   $msi.ProductsEx('', '', 4) | Where-Object { $_.InstallProperty('ProductName') -eq 'BMU PDF' } |
+     ForEach-Object { $code = [__ComObject].InvokeMember('ProductCode', 'GetProperty', $null, $_, $null)
+                      Start-Process msiexec "/x $code /qn" -Wait }
+   ```
 2. The user, signed in as themselves, runs the new `bmu-pdf-<version>-windows-x64.msi`. No
    administrator password is asked for.
 3. If BMU PDF should open PDFs by default, the user chooses it again in Settings ▸ Default apps
