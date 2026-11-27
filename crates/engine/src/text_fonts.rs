@@ -180,11 +180,29 @@ fn installed() -> &'static [FontFile] {
 /// replaced, in the same family installed here or in the bundled Thai face. A one-line edit has
 /// no Thai fallback of its own (the generated fallback faces draw one glyph per character, which
 /// can't place Thai vowels and tone marks), and fell back to a Japanese face that has no Thai.
-/// The paragraph is rewritten in one font, so only a paragraph all in the line's own font takes
-/// it: in one that mixes fonts (a bold amount after a regular label) the rest would lose its style.
-/// `None` then, or when the line isn't one span of its paragraph, or neither face can draw the
-/// text; the caller keeps the line edit's own error.
+/// `None` when the line can't be rewritten as its paragraph ([`line_as_paragraph`]: one that
+/// mixes fonts), or neither face can draw the text; the caller keeps the line edit's own error.
 pub(crate) fn thai_line_rewrite(doc: &pdfcraft_cos::Document, page: usize, line: usize, text: &str) -> Option<pdfcraft_cos::Document> {
+    let (block, draft, style) = line_as_paragraph(doc, page, line, text)?;
+    thai_rewrite(doc, page, block, &draft, &style)
+}
+
+/// BMU PDF: replace line `line` of `page` with text its own font (a subset) can't draw, in the
+/// same family installed here, as [`installed_rewrite`] does for a paragraph. A one-line edit
+/// otherwise writes the line in a standard font (Helvetica), out of place in a table set in
+/// Tahoma. `None` when the family isn't installed or can't draw the text, or the line can't be
+/// rewritten as its paragraph ([`line_as_paragraph`]); the caller keeps its own edit.
+pub(crate) fn installed_line_rewrite(doc: &pdfcraft_cos::Document, page: usize, line: usize, text: &str) -> Option<pdfcraft_cos::Document> {
+    let (block, draft, style) = line_as_paragraph(doc, page, line, text)?;
+    installed_rewrite(doc, page, block, &draft, &style)
+}
+
+/// Line `line`'s edit as an edit of its paragraph: the paragraph's index, its text with the
+/// line's part replaced by `text`, and the line's weight. The paragraph is rewritten in one font,
+/// so only a paragraph all in the line's own font has one: in one that mixes fonts (a bold amount
+/// after a regular label) the rest would lose its style. `None` then, or when the line isn't one
+/// span of its paragraph.
+fn line_as_paragraph(doc: &pdfcraft_cos::Document, page: usize, line: usize, text: &str) -> Option<(usize, String, pdfcraft_edit::BlockStyle)> {
     let lines = pdfcraft_edit::text_lines(doc, page).ok()?;
     let target = lines.get(line)?;
     let blocks = pdfcraft_edit::text_blocks(doc, page).ok()?;
@@ -206,7 +224,7 @@ pub(crate) fn thai_line_rewrite(doc: &pdfcraft_cos::Document, page: usize, line:
     let after = block.editor_text.get(range.end..)?;
     let draft = format!("{before}{}{after}", text.replace(['\n', '\r'], " "));
     let style = pdfcraft_edit::BlockStyle { bold: Some(target.bold), ..pdfcraft_edit::BlockStyle::default() };
-    thai_rewrite(doc, page, index, &draft, &style)
+    Some((index, draft, style))
 }
 
 /// BMU PDF: rewrite paragraph `block` of `page` in Thai its own font can't draw (a subset of
@@ -220,23 +238,8 @@ pub(crate) fn thai_rewrite(
     text: &str,
     style: &pdfcraft_edit::BlockStyle,
 ) -> Option<pdfcraft_cos::Document> {
-    let source = pdfcraft_edit::text_blocks(doc, page).ok()?.into_iter().nth(block)?;
-    let key = pdfcraft_fonts::embedding::face_key(&source.base_font);
-    // The family's regular face first, then its others (a bold paragraph keeps its own style
-    // through the style's bold flag where the face allows).
-    let mut same: Vec<&FontFile> = installed().iter().filter(|f| pdfcraft_fonts::embedding::face_key(&f.family) == key).collect();
-    same.sort_by_key(|f| f.face != f.family && !f.face.ends_with("Regular"));
-    for font in same {
-        let Ok(bytes) = font.read() else { continue };
-        if !pdfcraft_fonts::embedding::covers(&bytes, text) {
-            continue;
-        }
-        let mut attempt = doc.clone();
-        let Ok(resource) = pdfcraft_edit::text::register_text_font(&mut attempt, page, &bytes) else { continue };
-        let chosen = pdfcraft_edit::BlockStyle { resource: Some(resource), ..style.clone() };
-        if pdfcraft_edit::rewrite_block(&mut attempt, page, block, Some(text), &chosen).is_ok() {
-            return Some(attempt);
-        }
+    if let Some(rewritten) = installed_rewrite(doc, page, block, text, style) {
+        return Some(rewritten);
     }
     let thai = pdfcraft_fonts::document_thai_font()?;
     let mut attempt = doc.clone();
@@ -251,6 +254,43 @@ pub(crate) fn thai_rewrite(
         pdfcraft_edit::BlockStyle { resource: Some(pdfcraft_edit::text::BUILTIN_THAI_FONT.to_owned()), size, line_spacing, ..style.clone() };
     pdfcraft_edit::rewrite_block(&mut attempt, page, block, Some(text), &bundled).ok()?;
     Some(attempt)
+}
+
+/// BMU PDF: rewrite paragraph `block` of `page` in the family its own font belongs to, installed
+/// on this machine: for text its embedded subset can't draw (Thai it never used, or the digits of
+/// a new amount), which would otherwise take a standard font or fail. The faces of the
+/// paragraph's weight first, regular before others, and only one that draws all of `text`.
+/// `None` when no installed face of the family can.
+pub(crate) fn installed_rewrite(
+    doc: &pdfcraft_cos::Document,
+    page: usize,
+    block: usize,
+    text: &str,
+    style: &pdfcraft_edit::BlockStyle,
+) -> Option<pdfcraft_cos::Document> {
+    let source = pdfcraft_edit::text_blocks(doc, page).ok()?.into_iter().nth(block)?;
+    use pdfcraft_fonts::embedding::face_key;
+    let key = face_key(&source.base_font);
+    let bold = style.bold.unwrap_or(source.bold);
+    // The source names its family ("Tahoma") or one face of it ("Tahoma-Bold", whose key is no
+    // family's): either way every installed face of that family is a candidate.
+    let families: std::collections::HashSet<String> =
+        installed().iter().filter(|f| face_key(&f.family) == key || face_key(&f.face) == key).map(|f| face_key(&f.family)).collect();
+    let mut same: Vec<&FontFile> = installed().iter().filter(|f| families.contains(&face_key(&f.family))).collect();
+    same.sort_by_key(|f| (f.face.to_ascii_lowercase().contains("bold") != bold, f.face != f.family && !f.face.ends_with("Regular")));
+    for font in same {
+        let Ok(bytes) = font.read() else { continue };
+        if !pdfcraft_fonts::embedding::covers(&bytes, text) {
+            continue;
+        }
+        let mut attempt = doc.clone();
+        let Ok(resource) = pdfcraft_edit::text::register_text_font(&mut attempt, page, &bytes) else { continue };
+        let chosen = pdfcraft_edit::BlockStyle { resource: Some(resource), ..style.clone() };
+        if pdfcraft_edit::rewrite_block(&mut attempt, page, block, Some(text), &chosen).is_ok() {
+            return Some(attempt);
+        }
+    }
+    None
 }
 
 /// Face `index` of a font file as a standalone program (a collection's face taken out of it).

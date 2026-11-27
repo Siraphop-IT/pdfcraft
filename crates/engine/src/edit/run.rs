@@ -674,6 +674,11 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
         Edit::EditTextLine { page, line, text } => {
             let mut attempt = doc.clone();
             match pdfcraft_edit::replace_line(&mut attempt, *page, *line, text) {
+                // BMU PDF: text the line's subset can't draw (a new amount's digits) took a
+                // standard font; the same family installed here matches the rest of the page.
+                Ok(edit) if edit.substituted.is_some() => {
+                    *doc = crate::text_fonts::installed_line_rewrite(doc, *page, *line, text).unwrap_or(attempt);
+                }
                 Ok(_) => *doc = attempt,
                 // BMU PDF: Thai the line's own font can't draw takes the paragraph's Thai fallback.
                 Err(_) if text.chars().any(|c| matches!(u32::from(c), 0x0E00..=0x0E7F)) => {
@@ -708,6 +713,11 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
         Edit::EditTextBlock { page, block, text, style } => {
             let mut attempt = doc.clone();
             match pdfcraft_edit::rewrite_block(&mut attempt, *page, *block, Some(text), style) {
+                // BMU PDF: as for a line, a standard font taken with no font chosen gives way to
+                // the paragraph's family installed here.
+                Ok(edit) if edit.substituted.is_some() && style.resource.is_none() && style.family.is_none() => {
+                    *doc = crate::text_fonts::installed_rewrite(doc, *page, *block, text, style).unwrap_or(attempt);
+                }
                 Ok(_) => *doc = attempt,
                 // BMU PDF: Thai the paragraph's own font can't draw, with no font chosen.
                 Err(e) if style.resource.is_none() && style.family.is_none() && text.chars().any(|c| matches!(u32::from(c), 0x0E00..=0x0E7F)) => {
