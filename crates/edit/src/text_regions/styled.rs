@@ -570,9 +570,13 @@ fn block_frame(block: &TextBlock, lines: &[TextLine]) -> [f64; 4] {
 
 type WrappedStyledRows = (StyledRows, RowRanges, Vec<usize>, Vec<bool>, Vec<usize>);
 
+/// `width_of(row)` is how wide the row with that index may be: a row starting right of the
+/// paragraph's left edge (the first row of a paragraph that begins mid-line, an indented row) has
+/// less room than the others, and wrapping it at the paragraph's full width ran it past the
+/// paragraph's right edge into the next column.
 fn wrap_styled_rows(
     chars: &[StyledChar],
-    width: f64,
+    width_of: impl Fn(usize) -> f64,
     measure: impl Fn(&[StyledChar]) -> Result<f64, EditError>,
 ) -> Result<WrappedStyledRows, EditError> {
     let mut rows: Vec<Vec<StyledChar>> = Vec::new();
@@ -640,7 +644,7 @@ fn wrap_styled_rows(
         }
         let word = chars.get(at..end).unwrap_or_default();
         let word_width = measure(word)?;
-        if !row.is_empty() && !item.0.is_whitespace() && row_width + word_width > width + 0.5 {
+        if !row.is_empty() && !item.0.is_whitespace() && row_width + word_width > width_of(rows.len()) + 0.5 {
             let mut trimmed = 0usize;
             while row.last().is_some_and(|c: &StyledChar| c.0.is_whitespace()) {
                 row.pop();
@@ -1315,7 +1319,15 @@ pub(crate) fn rewrite_styled_block(
         }
         Ok(width)
     };
-    let (rows, row_ranges, row_lines, row_soft, row_gap) = wrap_styled_rows(&chars, width, measure)?;
+    // Without a width or an alignment asked for, each row is placed at its source row's left edge
+    // (below), so it has only the room from there to the paragraph's right edge.
+    let own_lefts = style.width.is_none() && style.align.is_none() && style.aligns.iter().all(Option::is_none);
+    let width_of = |row: usize| {
+        let indent =
+            if own_lefts { block.rows.get(row).and_then(|r| frame_row_rect(r, lines)).map_or(0.0, |r| r[0] - paragraph_frame[0]) } else { 0.0 };
+        if indent.is_finite() { (width - indent.max(0.0)).clamp(1.0, width) } else { width }
+    };
+    let (rows, row_ranges, row_lines, row_soft, row_gap) = wrap_styled_rows(&chars, width_of, measure)?;
     let streams = content_streams(doc, &p.dict)?;
     let pieces = Pieces::join(&streams.iter().map(|(_, d)| d.as_slice()).collect::<Vec<_>>());
     let ops = pieces.parse().ops;

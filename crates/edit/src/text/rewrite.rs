@@ -899,6 +899,15 @@ pub(crate) fn rewrite_block_from(
     } else {
         width
     };
+    // BMU PDF: every row is written from where the first one starts (`tm`, its origin). A paragraph
+    // that starts right of its left edge (mid-line, or an indented first row) has only the room from
+    // there to its right edge; wrapped at its full width, its rows ran into the next column.
+    let indent = first.origin.x - b.rect[0];
+    let width = if upright && !anchored_right && !centred && style.width.is_none() && b.rows.len() > 1 && indent.is_finite() && indent > 0.0 {
+        (width - indent).max(size * k)
+    } else {
+        width
+    };
     let right_edge = if anchored_right { right_edge } else { width };
     let wrapped = wrap(&text, width + 0.5, |s| advance.of(s));
     let font = choose_font(

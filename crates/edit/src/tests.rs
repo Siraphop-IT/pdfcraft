@@ -3264,6 +3264,42 @@ fn resizing_a_grown_paragraph_keeps_the_neighbour() {
     }
 }
 
+/// BMU PDF: a paragraph whose first row starts right of its left edge (it begins mid-line, or
+/// its first row is indented) keeps every rewritten row inside its right edge. The first row was
+/// wrapped at the paragraph's full width but placed at its own left, so it ran into the next column
+/// (a Revenue Department form's two-column page).
+#[test]
+fn an_indented_first_row_wraps_inside_the_paragraph() {
+    // The first row starts 11 pt right of the others: under the 12 pt size, so it is one paragraph.
+    // Once in one colour (the single-style rewrite) and once with a red last row (the styled one,
+    // which Thai text also takes).
+    for last in ["", "1 0 0 rg "] {
+        indented_first_row_wraps_inside(&format!(
+            "BT /F1 12 Tf 83 700 Td (Starts a little in from the edge and runs) Tj -11 -14.4 Td \
+             (on as the rows below it do, from the paragraph's left edge) Tj 0 -14.4 Td {last}(across to its right edge and on to the end) Tj ET"
+        ));
+    }
+}
+
+fn indented_first_row_wraps_inside(src: &str) {
+    let fresh = text_page(src);
+    let blocks = text::text_blocks(&fresh, 0).unwrap();
+    let index = blocks.iter().position(|b| b.text.starts_with("Starts")).unwrap();
+    let block = &blocks[index];
+    assert!(block.rows.len() >= 2, "the fixture is one paragraph of several rows: {:?}", blocks.iter().map(|b| &b.text).collect::<Vec<_>>());
+    let right = block.rect[2];
+    // Shifting the words by one letter at a time puts a word end in the first row's missing 11 pt
+    // for some of them; each must still wrap inside the paragraph.
+    for n in 0..12 {
+        let text = format!("{} replacement words long enough to fill the first row and run on past its own room", "w".repeat(n + 1));
+        let mut doc = fresh.clone();
+        text::rewrite_block(&mut doc, 0, index, Some(&text), &text::BlockStyle::default()).unwrap();
+        for line in text::text_lines(&doc, 0).unwrap().iter().filter(|l| text.contains(l.text.trim())) {
+            assert!(line.rect[2] <= right + 1.0, "{:?} ends at {} past the paragraph's right edge {right}", line.text, line.rect[2]);
+        }
+    }
+}
+
 /// Narrowing wraps a line. Widening it again rejoins that wrap. A newline that was typed stays.
 #[test]
 fn a_wrapped_line_rejoins_when_widened_and_a_typed_break_stays() {
