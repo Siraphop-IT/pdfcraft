@@ -234,6 +234,40 @@ fn starts_list_item(row: &[usize], lines: &[TextLine]) -> bool {
     row.iter().filter_map(|i| lines.get(*i)).map(|l| l.text.trim_start()).find(|t| !t.is_empty()).is_some_and(opens_with_marker)
 }
 
+/// BMU PDF: is row `at` a heading set inside body text? Every run of it is at least 15% larger
+/// than every run of the rows above and below, none shares a face with them, and those two rows
+/// do share one: body text on both sides of a larger line in a face of its own. A title over
+/// its subtitle, or a smaller footer under a paragraph, is not between two body rows and still
+/// forms one visual region with them. Without this, a heading on a grey band whose left edge sat
+/// within the tolerance of the body's joined the paragraphs on both sides, and editing them took
+/// the heading away (the Revenue Department's ภ.ง.ด.91 guide: "การแสดงรายการในแบบ ภ.ง.ด.91").
+fn heading_between(rows: &[Vec<usize>], at: usize, lines: &[TextLine]) -> bool {
+    let runs = |row: &[usize]| row.iter().filter_map(|i| lines.get(*i)).filter(|l| !l.text.trim().is_empty()).collect::<Vec<_>>();
+    let (Some(above), Some(row), Some(below)) = (at.checked_sub(1).and_then(|i| rows.get(i)), rows.get(at), rows.get(at.saturating_add(1))) else {
+        return false;
+    };
+    let (above, row, below) = (runs(above), runs(row), runs(below));
+    let largest = |runs: &[&TextLine]| runs.iter().map(|l| l.size).fold(f64::NEG_INFINITY, f64::max);
+    let smallest = row.iter().map(|l| l.size).fold(f64::INFINITY, f64::min);
+    let body = largest(&above).max(largest(&below));
+    // The same face at the same size; the colour may differ (the guide's body text above the
+    // band reads as white, below it as black).
+    let same_face = |x: &TextLine, y: &TextLine| {
+        same_base_font(&x.base_font, &y.base_font) && (x.size - y.size).abs() < 0.01 && x.bold == y.bold && x.italic == y.italic
+    };
+    let shares = |a: &[&TextLine], b: &[&TextLine]| a.iter().any(|x| b.iter().any(|y| same_face(x, y)));
+    !above.is_empty()
+        && !row.is_empty()
+        && !below.is_empty()
+        && smallest.is_finite()
+        && body.is_finite()
+        && body > 0.0
+        && smallest >= body * 1.15
+        && shares(&above, &below)
+        && !shares(&row, &above)
+        && !shares(&row, &below)
+}
+
 fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
     let mut rows: Vec<Vec<usize>> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
@@ -335,6 +369,8 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             // OCR lines stay apart: the scan fixes where each one is, so they never rewrap together.
             (!mixed || !(invisible(prev) || invisible(first)))
                 && (mixed || same_style(prev, first))
+                && !heading_between(&rows, row_at, lines)
+                && !row_at.checked_sub(1).is_some_and(|above| heading_between(&rows, above, lines))
                 && same_plane(prev, first)
                 // The rewrite sets every row in the first one's horizontal scale.
                 && (prev.origin.state.scale - first.origin.state.scale).abs() < 1e-6

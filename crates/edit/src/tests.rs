@@ -3264,6 +3264,26 @@ fn resizing_a_grown_paragraph_keeps_the_neighbour() {
     }
 }
 
+/// BMU PDF: a heading row set larger in a face of its own, between two body paragraphs, is a
+/// paragraph of its own even when its left edge sits within a size of theirs. It joined them, so
+/// rewriting the body paragraph took the heading with it.
+#[test]
+fn a_larger_heading_row_between_body_rows_is_its_own_paragraph() {
+    // The body above is grey and the body below black, as the guide's reads.
+    let src = "BT 0.4 g /F1 12 Tf 72 700 Td (Body text above the heading runs on) Tj 0 -14.4 Td (to a second row of the same paragraph) Tj ET \
+               BT /F4 18 Tf 78 666 Td (A Heading On A Band) Tj ET \
+               BT /F1 12 Tf 72 645 Td (Body text below the heading starts) Tj 0 -14.4 Td (another paragraph of two rows) Tj ET";
+    let mut doc = text_page(src);
+    let texts = |doc: &Document| text::text_blocks(doc, 0).unwrap().into_iter().map(|b| b.text).collect::<Vec<_>>();
+    let blocks = texts(&doc);
+    assert!(blocks.iter().any(|t| t == "A Heading On A Band"), "the heading is a paragraph of its own: {blocks:?}");
+    let above = blocks.iter().position(|t| t.starts_with("Body text above")).unwrap();
+    text::rewrite_block(&mut doc, 0, above, Some("Rewritten body"), &text::BlockStyle::default()).unwrap();
+    let after = texts(&doc);
+    assert!(after.iter().any(|t| t.contains("A Heading On A Band")), "editing the paragraph above kept the heading: {after:?}");
+    assert!(after.iter().any(|t| t.contains("Body text below")), "and the paragraph below: {after:?}");
+}
+
 /// BMU PDF: a paragraph whose first row starts right of its left edge (it begins mid-line, or
 /// its first row is indented) keeps every rewritten row inside its right edge. The first row was
 /// wrapped at the paragraph's full width but placed at its own left, so it ran into the next column
