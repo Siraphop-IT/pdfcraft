@@ -283,10 +283,22 @@ pub(crate) fn no_fallback_font(text: &str) -> EditError {
     let Some(ch) = text.chars().find(|c| !c.is_whitespace() && !is_win_ansi_char(*c)) else { return no_japanese_font() };
     EditError::Invalid(format!(
         "the paragraph's font has no glyph for {ch} (U+{:04X}) and this build has no fallback font for it; \
-         choose a font that has it (Load font… or Installed fonts…), or use an official release, which includes \
-         BMU PDF's fallback fonts (to build them in, set CRAFT_FONTS_DIR to a craft-fonts checkout)",
-        u32::from(ch)
+         choose a font that has it (Load font… or Installed fonts…){}",
+        u32::from(ch),
+        release_hint(pdfcraft_fonts::CRAFT_FONTS.is_empty())
     ))
+}
+
+/// Where else the writer could get a face: an official release, which bundles the fallback fonts.
+/// Only for a build without them (`bundled_missing`); in a release it would send people to the very
+/// thing they are running.
+fn release_hint(bundled_missing: bool) -> &'static str {
+    if bundled_missing {
+        ", or use an official release, which includes BMU PDF's fallback fonts \
+         (to build them in, set CRAFT_FONTS_DIR to a craft-fonts checkout)"
+    } else {
+        ""
+    }
 }
 
 /// The character the craft-fonts Japanese faces are for: kana, CJK ideographs and their compatibility
@@ -304,10 +316,10 @@ pub(crate) fn no_glyph_for(face: &CraftFont, ch: char) -> EditError {
     }
     EditError::Invalid(format!(
         "the {} fallback font has no glyph for {ch} (U+{:04X}), and no fallback face covers the text; \
-         choose a font that has it (Load font… or Installed fonts…), or use an official release, which includes \
-         BMU PDF's fallback fonts (to build them in, set CRAFT_FONTS_DIR to a craft-fonts checkout)",
+         choose a font that has it (Load font… or Installed fonts…){}",
         face.family,
-        u32::from(ch)
+        u32::from(ch),
+        release_hint(pdfcraft_fonts::CRAFT_FONTS.is_empty())
     ))
 }
 
@@ -598,4 +610,18 @@ pub(crate) fn source_show(metrics: &Metrics, text: &str, size: f64, space: f64, 
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod release_hint_tests {
+    use super::release_hint;
+
+    /// A release has the fallback fonts built in: telling its users to get an official release, or
+    /// to set a build variable, sends them to what they are already running.
+    #[test]
+    fn only_a_build_without_the_fallback_fonts_points_to_a_release() {
+        assert!(release_hint(true).contains("official release"));
+        assert!(release_hint(true).contains("CRAFT_FONTS_DIR"));
+        assert_eq!(release_hint(false), "");
+    }
 }

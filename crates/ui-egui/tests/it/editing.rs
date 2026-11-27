@@ -3796,11 +3796,11 @@ fn an_applied_paragraph_keeps_its_edited_look_until_the_page_is_redrawn() {
     assert_eq!(s.session.get(s.views[0].id).unwrap().text_blocks(0).iter().map(|b| b.text.clone()).collect::<Vec<_>>(), ["T", "Bottom"]);
 }
 
-/// A paragraph whose edit fails (here a letter no font can draw) stays open with what was typed,
+/// A paragraph whose edit fails (here a character no editing font can draw) stays open with what was typed,
 /// as a form field does; the editor used to close with the error and the typing was lost.
 #[test]
 fn a_paragraph_whose_edit_fails_stays_open_with_its_typing() {
-    if crate::support::skip_without_glyphs("a_paragraph_whose_edit_fails_stays_open_with_its_typing", "en", "Top ก") {
+    if crate::support::skip_without_glyphs("a_paragraph_whose_edit_fails_stays_open_with_its_typing", "en", "Top \u{1F600}") {
         return;
     }
     let bytes = source_font_fixture_with_text("BT /F1 24 Tf 20 220 Td (Top) Tj ET BT /F2 24 Tf 20 120 Td (Bottom) Tj ET");
@@ -3818,16 +3818,20 @@ fn a_paragraph_whose_edit_fails_stays_open_with_its_typing() {
     let top = egui::pos2(r.left() + 30.0 * k, r.top() + (300.0 - 228.0) * k);
     click_at(&mut h, top);
     assert_eq!(h.state().views[0].line_editor.as_ref().map(|e| e.text.as_str()), Some("Top"));
-    // U+0E01 (Thai): neither the page's font nor a fallback face draws it.
-    h.state_mut().views[0].line_editor.as_mut().unwrap().text = "Top ก".into();
+    // An emoji: the interface draws it, but no face Edit text writes with has one. Thai served
+    // here until a Thai edit learned to fall back to the bundled Noto Sans Thai.
+    h.state_mut().views[0].line_editor.as_mut().unwrap().text = "Top \u{1F600}".into();
     h.run_steps(1);
     h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
     h.run_steps(3);
     let s = h.state();
     assert!(s.toast.as_ref().is_some_and(|(m, _)| m.starts_with("Edit text failed")), "the failure is said: {:?}", s.toast);
+    // A build with the fallback fonts doesn't send its users to get them.
+    let bundled = !pdfcraft_fonts::CRAFT_FONTS.is_empty();
+    assert!(!bundled || s.toast.as_ref().is_some_and(|(m, _)| !m.contains("official release")), "{:?}", s.toast);
     assert_eq!(s.session.get(s.views[0].id).unwrap().can_undo(), None, "nothing was applied");
     let ed = s.views[0].line_editor.as_ref().expect("the paragraph is still open");
-    assert_eq!((ed.block, ed.text.as_str()), (0, "Top ก"), "with what was typed");
+    assert_eq!((ed.block, ed.text.as_str()), (0, "Top \u{1F600}"), "with what was typed");
     // Taking the letter out applies it.
     h.state_mut().views[0].line_editor.as_mut().unwrap().text = "Top edited".into();
     h.run_steps(1);
@@ -3888,10 +3892,19 @@ fn a_paragraph_editor_opens_at_full_opacity() {
     h.run_steps(1);
     h.drop_at(top.center());
     let accent = egui::Color32::from_rgb(0x14, 0x73, 0xE6);
+    let mut shown = false;
     for frame in 0..8 {
         h.step();
-        // The click's own frame opens it: the editor's frame is there from then on, at full colour.
-        assert_eq!(editor_frame_color(&h, top), Some(accent), "frame {frame} after the click");
+        // The click's own frame opens it, unless the paragraph needs a face egui has not loaded
+        // yet (with the bundled craft-fonts it does): the editor then waits one frame for it, the
+        // page's own text still showing. Either way the frame is never drawn dimmed.
+        match editor_frame_color(&h, top) {
+            Some(color) => {
+                assert_eq!(color, accent, "frame {frame} after the click");
+                shown = true;
+            }
+            None => assert!(!shown && frame == 0, "frame {frame} after the click: the editor's frame is gone"),
+        }
     }
 }
 
@@ -4137,7 +4150,9 @@ fn document_font_menu_offers_bundled_thai_without_an_installed_source_font() {
     let text = "น้ำ กิ่ กี้";
     h.state_mut().views[0].line_editor.as_mut().unwrap().text = text.into();
     h.run_steps(1);
-    h.get_by_value("Keep source fonts").click();
+    // The font list shows the paragraph's own font by name (Helvetica here); it read "Keep
+    // source fonts" when this test was written.
+    h.get_by_value("Helvetica").click();
     h.run_steps(2);
     h.get_by_label("Noto Sans Thai").click();
     h.run_steps(5);
