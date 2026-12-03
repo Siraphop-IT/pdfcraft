@@ -249,6 +249,13 @@ pub enum Edit {
         index: usize,
         size: f64,
     },
+    /// BMU PDF: write a text box's, typewriter text's or callout's text in an installed font
+    /// (`None`: Helvetica).
+    FontAnnotation {
+        page: usize,
+        index: usize,
+        font: Option<pdfcraft_fonts::system_face::SystemFace>,
+    },
     /// Comment properties ▸ General / note icon.
     SetAnnotationInfo {
         page: usize,

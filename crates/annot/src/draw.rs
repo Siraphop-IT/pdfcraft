@@ -32,11 +32,11 @@ pub(crate) fn redraw_or_restore(doc: &mut Document, r: ObjRef, before: Dict) -> 
 /// can't show, and for display-only copies.
 pub(crate) fn draw_appearance(doc: &mut Document, r: ObjRef) -> Result<(), AnnotError> {
     let d = annot_dict(doc, r);
-    // BMU PDF: a text box or Fill & Sign text the standard fonts can't draw (Thai) is drawn in a
-    // face installed on the machine, embedded, instead of with `?`.
-    if let Some(face) = installed_face(&d) {
+    // BMU PDF: a text box or Fill & Sign text is drawn in the font chosen for it, and what the
+    // standard fonts can't draw (Thai) in one installed on the machine, embedded, instead of as `?`.
+    if let Some(face) = super::face::face_for(doc, &d) {
         // A face that can't be shaped or embedded falls back to the standard fonts below.
-        if let Some(stream) = appearance::build_with(&d, Some(&mut appearance::FaceText { doc, face })) {
+        if let Some(stream) = appearance::build_with(&d, Some(&mut appearance::FaceText { doc, face: &face })) {
             return store_appearance(doc, r, &d, stream, None);
         }
     }

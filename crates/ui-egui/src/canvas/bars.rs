@@ -479,21 +479,14 @@ pub(super) fn quick_bar(app: &mut PdfCraftApp, area: Rect, page_left: Option<f32
                         // once per change (a typed value, or the end of a drag), so a drag adds
                         // one undo step and not one per frame.
                         if ((size.changed() && !size.dragged()) || size.drag_stopped())
-                            && let Some((index, id)) = app.active_ids()
-                            && let Some((page, annotation)) = app.views.get(index).and_then(|view| view.comments.selected)
-                            && app.session.get(id).is_some_and(|doc| {
-                                doc.allows_annotation()
-                                    && doc
-                                        .info
-                                        .annotations
-                                        .iter()
-                                        .any(|a| a.page == page && a.index == annotation && a.fill_sign && a.subtype == "FreeText" && !a.locked)
-                            })
+                            && let Some((page, annotation)) = selected_fill_text(app)
                         {
                             app.apply_edit(Edit::FontSizeAnnotation { page, index: annotation, size: app.fill_text_size });
                         }
                     }
                     if matches!(current_fill, Some(crate::fill_sign::FillTool::Text | crate::fill_sign::FillTool::Date)) {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        fill_font_menu(ui, app);
                         ui.menu_button(tl!("Colour"), |ui| {
                             if let Some(color) = comments::swatch_grid(ui, Some(app.fill_text_color)) {
                                 app.fill_text_color = color;
@@ -529,6 +522,47 @@ pub(super) fn quick_bar(app: &mut PdfCraftApp, area: Rect, page_left: Option<f32
                 });
             });
     });
+}
+
+/// BMU PDF: Fill & Sign ▸ Font, for new text and the Fill & Sign text that is selected.
+#[cfg(not(target_arch = "wasm32"))]
+fn fill_font_menu(ui: &mut egui::Ui, app: &mut PdfCraftApp) {
+    let shown = app.fill_text_font.as_ref().map_or("Helvetica", |f| f.face.family.as_str()).to_string();
+    let mut picked = None;
+    let menu = ui.menu_button(tl!("Font"), |ui| {
+        if app.fill_text_font.is_some() && ui.selectable_label(true, &shown).clicked() {
+            ui.close();
+        }
+        if ui.selectable_label(app.fill_text_font.is_none(), "Helvetica").clicked() {
+            picked = Some(Ok(None));
+            ui.close();
+        }
+        ui.separator();
+        if let Some(file) = crate::format_text_ui::installed_fonts(ui) {
+            picked = Some(crate::fill_sign::FillFont::new(&file).map(Some).map_err(|e| format!("{}: {e}", file.face)));
+        }
+    });
+    menu.response.on_hover_text(&shown);
+    match picked {
+        Some(Ok(font)) => {
+            app.fill_text_font = font;
+            if let Some((page, index)) = selected_fill_text(app) {
+                let font = app.fill_text_font.as_ref().map(|f| f.face.clone());
+                app.apply_edit(Edit::FontAnnotation { page, index, font });
+            }
+        }
+        Some(Err(why)) => app.notify(why),
+        None => {}
+    }
+}
+
+/// The selected Fill & Sign text (page and index), if it can be changed.
+fn selected_fill_text(app: &PdfCraftApp) -> Option<(usize, usize)> {
+    let (view, id) = app.active_ids()?;
+    let (page, index) = app.views.get(view)?.comments.selected?;
+    let doc = app.session.get(id)?;
+    let text = doc.info.annotations.iter().any(|a| a.page == page && a.index == index && a.fill_sign && a.subtype == "FreeText" && !a.locked);
+    (doc.allows_annotation() && text).then_some((page, index))
 }
 
 #[cfg(test)]

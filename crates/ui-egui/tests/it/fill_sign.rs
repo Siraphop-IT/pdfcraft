@@ -1812,3 +1812,52 @@ fn mode_tabs_keep_the_hand_over_a_type_box_scrolled_under_them() {
     h.run_steps(3);
     assert_eq!(h.state().mode, pdfcraft_ui_egui::Mode::Convert, "the tab takes the click, not the text box");
 }
+
+/// BMU PDF: Font beside the size writes new text in an installed font, changes the selected text,
+/// and is remembered. Skipped where the machine has no font to pick.
+#[cfg(windows)]
+#[test]
+fn the_fill_text_font_is_used_remembered_and_applied_to_selected_text() {
+    let windir = std::env::var_os("WINDIR").map(std::path::PathBuf::from).unwrap_or_default();
+    let path = windir.join("Fonts/tahoma.ttf");
+    if !path.exists() {
+        return;
+    }
+    let file = pdfcraft_engine::text_fonts::FontFile { path, family: "Tahoma".into(), face: "Tahoma".into(), thai: true, index: 0 };
+    let mut h = harness();
+    h.state_mut().execute("sign.fill.text");
+    h.run_steps(2);
+    h.get_by_label("Font").click();
+    h.run_steps(2);
+    h.get_by_label("Reload");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    h.state_mut().fill_text_font = Some(pdfcraft_ui_egui::fill_sign::FillFont::new(&file).unwrap());
+    h.state_mut().execute("sign.fill.text");
+    click(&mut h, 50.0, 250.0);
+    h.event(egui::Event::Text("Tahoma text".into()));
+    h.run_steps(1);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let id = h.state().views[0].id;
+    let saved = |h: &Harness<'static, PdfCraftApp>| {
+        let doc = pdfcraft_cos::Document::open(h.state().session.save_bytes(id).unwrap()).unwrap();
+        doc.scan_objects().any(|(_, o)| o.as_dict().is_some_and(|d| d.name(b"Subtype") == Some(b"FreeText") && d.contains(b"PCFont")))
+    };
+    assert!(saved(&h), "the new text names its font");
+    let mut restored = PdfCraftApp::new();
+    restored.restore(&h.state().persist());
+    assert_eq!(restored.fill_text_font.as_ref().map(|f| f.face.family.as_str()), Some("Tahoma"));
+    restored.restore(r#"{"fill_text_font":{"path":"C:/nowhere/font.ttf","index":0}}"#);
+    assert_eq!(restored.fill_text_font, None, "a font that is gone falls back to Helvetica");
+    // Back to Helvetica from the menu, with the text selected.
+    let at =
+        h.state().session.get(id).unwrap().info.annotations.iter().find(|a| a.contents.as_deref() == Some("Tahoma text")).map(|a| (a.page, a.index));
+    h.state_mut().views[0].comments.selected = at;
+    h.get_by_label("Font").click();
+    h.run_steps(2);
+    h.get_by_label("Helvetica").click();
+    h.run_steps(3);
+    assert_eq!(h.state().fill_text_font, None);
+    assert!(!saved(&h), "the selected text went back to Helvetica");
+}

@@ -1167,6 +1167,7 @@ struct PageEnv<'a> {
     y_shift: f32,
     fill_text_size: f64,
     fill_text_color: [f64; 3],
+    fill_text_font: &'a Option<pdfcraft_engine::SystemFace>,
     today: (i64, u32, u32),
     can_paste_image: bool,
 }
@@ -1507,6 +1508,7 @@ fn page_tool_input(ui: &mut egui::Ui, view: &mut DocView, frame: &mut PageFrame<
         units,
         fill_text_size,
         fill_text_color,
+        fill_text_font,
         ..
     } = frame.env;
     let PageSlot { i, xf, .. } = *slot;
@@ -1606,6 +1608,7 @@ fn page_tool_input(ui: &mut egui::Ui, view: &mut DocView, frame: &mut PageFrame<
                 tool: ft,
                 text_size: fill_text_size,
                 text_color: fill_text_color,
+                text_font: fill_text_font.as_ref(),
                 signature: signature.as_ref(),
                 initials: initials.as_ref(),
                 preview: frame.signature_preview,
@@ -3187,7 +3190,7 @@ fn track_scroll<T>(ui: &egui::Ui, view: &mut DocView, out: &egui::containers::sc
 /// The hover tip, find bar, size hint and the in-place editors drawn over the pages. Whether the
 /// text editor was finished.
 fn frame_overlays(ui: &mut egui::Ui, view: &mut DocView, env: &PageEnv<'_>, primary_down: bool, hover_text: Option<(Pos2, String)>) -> bool {
-    let PageEnv { added, author, avail, can_modify, doc, form, info, prefs, t, today, tool, units, unobstructed, .. } = *env;
+    let PageEnv { added, author, avail, can_modify, doc, form, info, prefs, t, today, tool, units, unobstructed, fill_text_font, .. } = *env;
     if let Some((pos, text)) = hover_text {
         // Click-through, as a tooltip is: the pages lose the pointer under anything that isn't.
         let tip = egui::Area::new(egui::Id::unique("canvas-hover")).order(egui::Order::Tooltip).interactable(false);
@@ -3213,7 +3216,7 @@ fn frame_overlays(ui: &mut egui::Ui, view: &mut DocView, env: &PageEnv<'_>, prim
     if let Some(e) = crate::forms_ui::overlay(ui.ctx(), view, info, form, primary_down, text_box.as_ref(), today) {
         view.pending_edit = Some(e);
     }
-    if let Some(e) = crate::fill_sign::type_box(ui.ctx(), view, info, author) {
+    if let Some(e) = crate::fill_sign::type_box(ui.ctx(), view, info, author, fill_text_font.as_ref()) {
         view.pending_edit = Some(e);
     }
     let (typed, text_done) = crate::content_ui::editor(ui.ctx(), view, info, added);
@@ -3514,6 +3517,7 @@ pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
     let editing_content =
         (app.left_open && app.left == crate::LeftPanel::Tool("edit")) || matches!(app.quick_tool, QuickTool::AddText | QuickTool::EditText);
     let text_style = app.text_style.clone();
+    let fill_text_font = app.fill_text_font.as_ref().map(|f| f.face.clone());
     let show_secured_notice = app.show_secured_notice;
     let view = &mut app.views[index];
     // Opened without the owner password and something is restricted. The notice says so unless
@@ -3711,6 +3715,7 @@ pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
         y_shift,
         fill_text_size: app.fill_text_size,
         fill_text_color: app.fill_text_color,
+        fill_text_font: &fill_text_font,
         today,
         can_paste_image,
     };

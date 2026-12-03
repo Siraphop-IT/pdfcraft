@@ -3901,6 +3901,32 @@ fn fill_sign_text_and_date_colours_are_saved_and_validated() {
     }
 }
 
+/// BMU PDF: `font_file` writes Fill & Sign text in a font under the root, and changes it later.
+#[test]
+fn fill_sign_text_is_written_in_a_font_file() {
+    let dir = workdir("fill-sign-font");
+    std::fs::write(dir.join("inter.ttf"), include_bytes!("../../../../assets/fonts/Inter-Regular.ttf")).unwrap();
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    let add = |kind: &str, font: &str| json!({ "doc": doc, "page": 1, "type": kind, "at": [20, 40], "text": "Ada", "font_file": font });
+    assert!(a.call("fill_sign_add", &add("text", "../outside.ttf")).is_err(), "only files under the root");
+    assert!(matches!(a.call("fill_sign_add", &add("check", "inter.ttf")), Err(ToolError::InvalidArgs(_))));
+    ok(&mut a, "fill_sign_add", add("text", "inter.ttf"));
+    ok(&mut a, "fill_sign_add", json!({ "doc": doc, "page": 1, "type": "text", "at": [20, 80], "text": "Grace" }));
+    let index = ok(&mut a, "comment_list", json!({ "doc": doc }))["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["contents"] == "Grace")
+        .map(|c| c["index"].clone())
+        .unwrap();
+    ok(&mut a, "comment_edit", json!({ "doc": doc, "page": 1, "index": index, "font_file": "inter.ttf" }));
+    ok(&mut a, "doc_save", json!({ "doc": doc, "path": "out.pdf" }));
+    let pdf = pdfcraft_cos::Document::open(std::sync::Arc::new(std::fs::read(dir.join("out.pdf")).unwrap())).unwrap();
+    let fonts = pdf.scan_objects().filter(|(_, o)| o.as_dict().is_some_and(|d| d.contains(b"PCFont"))).count();
+    assert_eq!(fonts, 2, "both texts name the font");
+}
+
 #[test]
 fn image_signatures_through_tools_preserve_transparency_and_survive_save() {
     let dir = workdir("image-signatures");

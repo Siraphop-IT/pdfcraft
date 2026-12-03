@@ -326,6 +326,8 @@ pub struct PdfCraftApp {
     pub fill_text_size: f64,
     /// Colour for new Fill & Sign text and dates, kept across launches.
     pub fill_text_color: [f64; 3],
+    /// BMU PDF: the installed font of new Fill & Sign text and dates, kept across launches.
+    pub fill_text_font: Option<fill_sign::FillFont>,
     pub dialog: Option<Dialog>,
     /// The file the pages last dragged out of the window were written to, for the system's drag
     /// to carry to Finder or File Explorer.

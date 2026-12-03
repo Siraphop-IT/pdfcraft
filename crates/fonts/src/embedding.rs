@@ -320,15 +320,7 @@ pub fn embed_mapping(
     // Reuse the program another resource of this page already has, else one registered on another
     // page; source subset programs stay untouched.
     let existing = existing_program(doc, fonts, &mut programs);
-    let program = existing.unwrap_or_else(|| {
-        let mut d = Dict::new();
-        d.set(b"Length1".to_vec(), Object::Int(bytes.len() as i64));
-        if cff {
-            d.set(b"Subtype".to_vec(), Object::name("OpenType"));
-        }
-        d.set(b"PCFullFont".to_vec(), Object::Bool(true));
-        Object::Ref(doc.add(Object::Stream(Stream::flate(d, bytes))))
-    });
+    let program = existing.unwrap_or_else(|| add_program(doc, bytes, cff));
     descriptor.set(if cff { b"FontFile3".to_vec() } else { b"FontFile2".to_vec() }, program);
     let desc = Object::Ref(doc.add(Object::Dict(descriptor)));
     let mut system = Dict::new();
@@ -365,6 +357,24 @@ pub fn embed_mapping(
     let resource = format!("PCFull{index}");
     fonts.set(resource.as_bytes().to_vec(), Object::Ref(doc.add(Object::Dict(top))));
     Ok(resource)
+}
+
+fn add_program(doc: &mut Document, bytes: &[u8], cff: bool) -> Object {
+    let mut d = Dict::new();
+    d.set(b"Length1".to_vec(), Object::Int(bytes.len() as i64));
+    if cff {
+        d.set(b"Subtype".to_vec(), Object::name("OpenType"));
+    }
+    d.set(b"PCFullFont".to_vec(), Object::Bool(true));
+    Object::Ref(doc.add(Object::Stream(Stream::flate(d, bytes))))
+}
+
+/// BMU PDF: the whole program in `bytes` as an object of `doc`, one already there used again.
+/// [`embed_mapping`] then finds it too.
+pub fn embed_program(doc: &mut Document, bytes: &[u8]) -> Result<Object, String> {
+    validate(bytes)?;
+    let cff = FontRef::new(bytes).map_err(|e| e.to_string())?.glyf().is_err();
+    Ok(existing_program(doc, &Dict::new(), &mut ProgramMatch::new(bytes)).unwrap_or_else(|| add_program(doc, bytes, cff)))
 }
 
 /// Whether the stream `object` refers to decodes to `expected`.

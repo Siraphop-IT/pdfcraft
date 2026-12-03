@@ -136,6 +136,77 @@ fn number(v: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+/// The searchable list of the fonts installed on this machine (Thai faces first); the one clicked.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn installed_fonts(ui: &mut egui::Ui) -> Option<pdfcraft_engine::text_fonts::FontFile> {
+    let mut picked = None;
+    ui.set_min_width(260.0);
+    let reload = ui.button(tl!("Reload")).clicked();
+    match crate::files::installed_font_files(ui.ctx(), reload) {
+        Some(list) if list.is_empty() => {
+            ui.label(tl!("No openly licensed document fonts found. Load a font file."));
+        }
+        Some(list) => {
+            let search_id = ui.scope_id().with("installed-font-search");
+            let mut query = ui.data(|d| d.get_temp::<String>(search_id)).unwrap_or_default();
+            ui.horizontal(|ui| {
+                let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                crate::icons::paint(ui, icon_rect, "search", 13.0, ui.visuals().text_color().gamma_multiply(0.6));
+                let resp = ui.add(egui::TextEdit::singleline(&mut query).hint_text(tl!("Search…")).desired_width(ui.available_width() - 8.0));
+                if resp.changed() {
+                    ui.data_mut(|d| d.insert_temp(search_id, query.clone()));
+                }
+            });
+            ui.separator();
+
+            let query_lower = query.trim().to_lowercase();
+            // In the list's order (BMU PDF: Thai faces first), each family once.
+            let mut families: Vec<(&str, Vec<&pdfcraft_engine::text_fonts::FontFile>)> = Vec::new();
+            for font in &list {
+                if query_lower.is_empty() || font.family.to_lowercase().contains(&query_lower) || font.face.to_lowercase().contains(&query_lower) {
+                    match families.iter_mut().find(|(family, _)| *family == font.family) {
+                        Some((_, faces)) => faces.push(font),
+                        None => families.push((&font.family, vec![font])),
+                    }
+                }
+            }
+
+            if families.is_empty() {
+                ui.label(tl!("No openly licensed document fonts found. Load a font file."));
+            } else {
+                egui::ScrollArea::vertical().max_height(350.0).min_scrolled_height(260.0).show(ui, |ui| {
+                    for (family, faces) in families {
+                        if faces.len() == 1 {
+                            if let Some(&font) = faces.first() {
+                                let label = if font.face != font.family && !font.face.is_empty() { font.face.as_str() } else { family };
+                                if ui.button(label).clicked() {
+                                    picked = Some((*font).clone());
+                                    ui.close();
+                                }
+                            }
+                        } else {
+                            ui.menu_button(family, |ui| {
+                                ui.set_min_width(180.0);
+                                for font in faces {
+                                    let label = font.face.strip_prefix(family).map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&font.face);
+                                    if ui.button(label).clicked() {
+                                        picked = Some((*font).clone());
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
+                    }
+                });
+            }
+        }
+        None => {
+            ui.label(tl!("Finding document fonts…"));
+        }
+    }
+    picked
+}
+
 pub(crate) fn panel(
     ui: &mut egui::Ui,
     t: &Tokens,
@@ -181,80 +252,8 @@ pub(crate) fn panel(
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     ui.menu_button(tl!("Installed fonts…"), |ui| {
-                        ui.set_min_width(260.0);
-                        let reload = ui.button(tl!("Reload")).clicked();
-                        match crate::files::installed_font_files(ui.ctx(), reload) {
-                            Some(list) if list.is_empty() => {
-                                ui.label(tl!("No openly licensed document fonts found. Load a font file."));
-                            }
-                            Some(list) => {
-                                let search_id = ui.scope_id().with("installed-font-search");
-                                let mut query = ui.data(|d| d.get_temp::<String>(search_id)).unwrap_or_default();
-                                ui.horizontal(|ui| {
-                                    let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                                    crate::icons::paint(ui, icon_rect, "search", 13.0, ui.visuals().text_color().gamma_multiply(0.6));
-                                    let resp = ui.add(
-                                        egui::TextEdit::singleline(&mut query).hint_text(tl!("Search…")).desired_width(ui.available_width() - 8.0),
-                                    );
-                                    if resp.changed() {
-                                        ui.data_mut(|d| d.insert_temp(search_id, query.clone()));
-                                    }
-                                });
-                                ui.separator();
-
-                                let query_lower = query.trim().to_lowercase();
-                                // In the list's order (BMU PDF: Thai faces first), each family once.
-                                let mut families: Vec<(&str, Vec<&pdfcraft_engine::text_fonts::FontFile>)> = Vec::new();
-                                for font in &list {
-                                    if query_lower.is_empty()
-                                        || font.family.to_lowercase().contains(&query_lower)
-                                        || font.face.to_lowercase().contains(&query_lower)
-                                    {
-                                        match families.iter_mut().find(|(family, _)| *family == font.family) {
-                                            Some((_, faces)) => faces.push(font),
-                                            None => families.push((&font.family, vec![font])),
-                                        }
-                                    }
-                                }
-
-                                if families.is_empty() {
-                                    ui.label(tl!("No openly licensed document fonts found. Load a font file."));
-                                } else {
-                                    egui::ScrollArea::vertical().max_height(350.0).show(ui, |ui| {
-                                        for (family, faces) in families {
-                                            if faces.len() == 1 {
-                                                if let Some(&font) = faces.first() {
-                                                    let label =
-                                                        if font.face != font.family && !font.face.is_empty() { font.face.as_str() } else { family };
-                                                    if ui.button(label).clicked() {
-                                                        out.font = Some(FontChoice::Installed((*font).clone()));
-                                                        ui.close();
-                                                    }
-                                                }
-                                            } else {
-                                                ui.menu_button(family, |ui| {
-                                                    ui.set_min_width(180.0);
-                                                    for font in faces {
-                                                        let label = font
-                                                            .face
-                                                            .strip_prefix(family)
-                                                            .map(str::trim)
-                                                            .filter(|s| !s.is_empty())
-                                                            .unwrap_or(&font.face);
-                                                        if ui.button(label).clicked() {
-                                                            out.font = Some(FontChoice::Installed((*font).clone()));
-                                                            ui.close();
-                                                        }
-                                                    }
-                                                });
-                                            }
-                                        }
-                                    });
-                                }
-                            }
-                            None => {
-                                ui.label(tl!("Finding document fonts…"));
-                            }
+                        if let Some(font) = installed_fonts(ui) {
+                            out.font = Some(FontChoice::Installed(font));
                         }
                     });
                     ui.add_space(4.0);

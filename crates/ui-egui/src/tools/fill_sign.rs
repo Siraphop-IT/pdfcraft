@@ -5,7 +5,7 @@
 
 use egui::{Color32, CornerRadius, Pos2, Sense, Stroke, pos2, vec2};
 use pdfcraft_engine::signature_scan::{DEFAULT_SENSITIVITY, PREVIEW_MAX_SIDE, SCAN_MAX_SIDE, ScanError};
-use pdfcraft_engine::{Edit, FillMark, NewAnnotation, PhotoRect, Shape, SignatureImage, SignaturePhoto, Style, Turn};
+use pdfcraft_engine::{Edit, FillMark, NewAnnotation, PhotoRect, Shape, SignatureImage, SignaturePhoto, Style, SystemFace, Turn};
 use pdfcraft_render::{DocInfo, PageInfo};
 
 use crate::canvas::{DocView, PageToolContext, PageXform};
@@ -217,6 +217,13 @@ pub struct TypeBox {
     pub focus: bool,
 }
 
+impl TypeBox {
+    /// The edit that places the typed text on its page (turned by `rotation`) in `font`.
+    pub(crate) fn edit(&self, rotation: i64, author: &str, font: Option<&SystemFace>) -> Edit {
+        typed_in(self.page, self.at, self.text.trim(), rotation, author, TextLook { size: self.size, color: self.color, font })
+    }
+}
+
 /// The default size Fill & Sign uses for typed text.
 pub const TEXT_SIZE: f64 = 10.0;
 pub const MIN_TEXT_SIZE: f64 = 4.0;
@@ -244,17 +251,61 @@ fn new(page: usize, shape: Shape, contents: String, author: &str) -> Edit {
 /// A typewriter annotation sized to its text, its displayed top-left at `at` on a page turned by
 /// `rotation` (its `/Rotate`).
 pub fn typed(page: usize, at: [f64; 2], text: &str, size: f64, rotation: i64, author: &str) -> Edit {
-    typed_with_color(page, at, text, size, rotation, author, [0.0; 3])
+    typed_in(page, at, text, rotation, author, TextLook { size, color: [0.0; 3], font: None })
 }
 
-/// Typed text/date colour applies to its annotation appearance and survives saving.
-pub fn typed_with_color(page: usize, at: [f64; 2], text: &str, size: f64, rotation: i64, author: &str, color: [f64; 3]) -> Edit {
-    let rect = crate::comments::text_box_rect(at, text, size, rotation);
-    let shape = Shape::Typewriter { rect, font_size: size };
+/// How typed text and dates look.
+#[derive(Clone, Copy, Debug)]
+pub struct TextLook<'a> {
+    pub size: f64,
+    pub color: [f64; 3],
+    /// BMU PDF: the chosen installed font (`None`: Helvetica).
+    pub font: Option<&'a SystemFace>,
+}
+
+/// Typed text/date colour and font apply to its annotation appearance and survive saving.
+pub fn typed_in(page: usize, at: [f64; 2], text: &str, rotation: i64, author: &str, look: TextLook<'_>) -> Edit {
+    let [w, h] = pdfcraft_engine::annot_text::text_box_size(text, look.size, 2.0, look.font);
+    let rect = pdfcraft_engine::text_box_at(rotation, at, w, h).unwrap_or([at[0], at[1] - h, at[0] + w, at[1]]);
+    let shape = Shape::Typewriter { rect, font_size: look.size };
     let mut style = Style::default_for(&shape);
-    style.color = valid_text_color(color).unwrap_or([0.0; 3]);
+    style.color = valid_text_color(look.color).unwrap_or([0.0; 3]);
+    style.font = look.font.cloned();
     Edit::AddAnnotation(NewAnnotation { page, shape, style, contents: text.to_string(), author: author.to_string() })
 }
+
+/// BMU PDF: the installed font new Fill & Sign text is written in, and the file it came from, which
+/// the settings remember.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FillFont {
+    pub face: SystemFace,
+    path: std::path::PathBuf,
+    index: u32,
+}
+
+impl FillFont {
+    pub fn new(file: &pdfcraft_engine::text_fonts::FontFile) -> Result<Self, String> {
+        Ok(Self { face: SystemFace::new(file.read()?)?, path: file.path.clone(), index: file.index })
+    }
+
+    pub(crate) fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({ "path": self.path.to_string_lossy(), "index": self.index })
+    }
+
+    /// The font the settings name, if it is still in one of the machine's font folders.
+    pub(crate) fn from_json(v: &serde_json::Value) -> Option<Self> {
+        let path = std::path::PathBuf::from(v["path"].as_str()?).canonicalize().ok()?;
+        let installed = pdfcraft_engine::text_fonts::installed_directories().iter().any(|d| d.canonicalize().is_ok_and(|d| path.starts_with(d)));
+        if !installed || std::fs::metadata(&path).ok()?.len() > MAX_FONT_FILE {
+            return None;
+        }
+        let index = u32::try_from(v["index"].as_u64()?).ok()?;
+        Self::new(&pdfcraft_engine::text_fonts::FontFile { path, family: String::new(), face: String::new(), thai: false, index }).ok()
+    }
+}
+
+/// A font collection bigger than this isn't read at start.
+const MAX_FONT_FILE: u64 = 64 << 20;
 
 /// Place a saved signature (strokes normalised to a 0–1 box, y up) with its left edge at `at`,
 /// 150 pt wide. Left, centred and upright are as displayed on a page turned by `rotation` (its
@@ -447,6 +498,7 @@ pub(crate) struct PageInput<'a> {
     pub(crate) tool: FillTool,
     pub(crate) text_size: f64,
     pub(crate) text_color: [f64; 3],
+    pub(crate) text_font: Option<&'a SystemFace>,
     pub(crate) signature: Option<&'a SavedSig>,
     pub(crate) initials: Option<&'a SavedSig>,
     pub(crate) preview: &'a mut Option<(SavedSig, egui::TextureHandle)>,
@@ -457,7 +509,7 @@ pub(crate) struct PageInput<'a> {
 /// Preview and clicks with a Fill & Sign tool on one page.
 pub(crate) fn page_input(cx: PageToolContext<'_>, input: PageInput<'_>, view: &mut DocView) -> Option<FillAction> {
     let PageToolContext { ui, resp, xf, ptr, page, info, .. } = cx;
-    let PageInput { tool, text_size, text_color, signature, initials, preview, author, date_text } = input;
+    let PageInput { tool, text_size, text_color, text_font, signature, initials, preview, author, date_text } = input;
     let pointer = ptr.within(xf.rect)?;
     let p = info.pages.get(page)?;
     let at = to_user(xf, info, page, pointer);
@@ -486,20 +538,18 @@ pub(crate) fn page_input(cx: PageToolContext<'_>, input: PageInput<'_>, view: &m
             // Clicking away from an open box commits it: the page sees this click before the box
             // sees its lost focus, so replacing the box first would drop what was typed.
             let open = view.fill_text.replace(TypeBox { page, at: top, text: String::new(), size: text_size, color: text_color, focus: true });
-            open.filter(|tb| !tb.text.trim().is_empty()).map(|tb| {
-                FillAction::Edit(Box::new(typed_with_color(
-                    tb.page,
-                    tb.at,
-                    tb.text.trim(),
-                    tb.size,
-                    crate::comments::page_rotation(info, tb.page),
-                    author,
-                    tb.color,
-                )))
-            })
+            open.filter(|tb| !tb.text.trim().is_empty())
+                .map(|tb| FillAction::Edit(Box::new(tb.edit(crate::comments::page_rotation(info, tb.page), author, text_font))))
         }
         FillTool::Date => Some(match date_text {
-            Ok(text) => FillAction::Edit(Box::new(typed_with_color(page, top, text, text_size, rotation, author, text_color))),
+            Ok(text) => FillAction::Edit(Box::new(typed_in(
+                page,
+                top,
+                text,
+                rotation,
+                author,
+                TextLook { size: text_size, color: text_color, font: text_font },
+            ))),
             Err(why) => FillAction::Refused(why.clone()),
         }),
         FillTool::Signature => match signature {
@@ -533,7 +583,7 @@ pub enum FillAction {
 }
 
 /// The in-place editor for typed text. Returns the edit once committed.
-pub(crate) fn type_box(ctx: &egui::Context, view: &mut DocView, info: &DocInfo, author: &str) -> Option<Edit> {
+pub(crate) fn type_box(ctx: &egui::Context, view: &mut DocView, info: &DocInfo, author: &str, font: Option<&SystemFace>) -> Option<Edit> {
     let tb = view.fill_text.clone()?;
     let xf = view.page_xform(tb.page)?;
     let v = info.pages.get(tb.page)?.user_to_view(tb.at[0] as f32, tb.at[1] as f32);
@@ -587,7 +637,7 @@ pub(crate) fn type_box(ctx: &egui::Context, view: &mut DocView, info: &DocInfo, 
     if commit {
         let tb = view.fill_text.take()?;
         if !tb.text.trim().is_empty() {
-            return Some(typed_with_color(tb.page, tb.at, tb.text.trim(), tb.size, crate::comments::page_rotation(info, tb.page), author, tb.color));
+            return Some(tb.edit(crate::comments::page_rotation(info, tb.page), author, font));
         }
     }
     None

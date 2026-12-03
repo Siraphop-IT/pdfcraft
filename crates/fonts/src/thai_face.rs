@@ -84,7 +84,7 @@ impl ThaiFace {
 /// The text each glyph of `run` stands for. Shaping draws sara am as two glyphs of its letter's
 /// cluster, whose text is all on the letter: the second one, which has the vowel's width, takes the
 /// vowel, or readers see a word gap after it ("สำ นักงาน").
-fn texts(run: &ShapedRun) -> Vec<String> {
+pub fn texts(run: &ShapedRun) -> Vec<String> {
     const SARA_AM: char = 'ำ';
     let mut texts: Vec<String> = run.glyphs.iter().map(|g| g.text.clone()).collect();
     let mut head = 0;

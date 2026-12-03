@@ -106,17 +106,22 @@ impl Automation {
     /// `font_file`: write the text in that TrueType/OpenType file (a path under the root, such as
     /// an installed Thai face) instead of a standard font.
     fn font_file(&self, a: &Args, t: &mut AddedText) -> Result<()> {
-        let Some(path) = a.opt_str("font_file")? else { return Ok(()) };
+        if let Some(bytes) = self.font_file_bytes(a)? {
+            t.font = Some(pdfcraft_engine::TextFont::new(bytes).map_err(|e| bad(e.to_string()))?);
+        }
+        Ok(())
+    }
+
+    /// The font program `font_file` names, a collection's (.ttc) first face.
+    pub(crate) fn font_file_bytes(&self, a: &Args) -> Result<Option<Vec<u8>>> {
+        let Some(path) = a.opt_str("font_file")? else { return Ok(None) };
         let path = self.resolve_for(path, crate::file_access::Access::Read, false)?;
         let size = std::fs::metadata(&path).map_err(|e| failed(e.to_string()))?.len();
         if size > 16 << 20 {
             return Err(bad("font_file exceeds 16 MiB"));
         }
         let bytes = std::fs::read(&path).map_err(|e| failed(e.to_string()))?;
-        // A collection (.ttc) gives its first face.
-        let bytes = pdfcraft_engine::text_fonts::standalone_face(&bytes, 0).map_err(bad)?;
-        t.font = Some(pdfcraft_engine::TextFont::new(bytes).map_err(|e| bad(e.to_string()))?);
-        Ok(())
+        pdfcraft_engine::text_fonts::standalone_face(&bytes, 0).map(Some).map_err(bad)
     }
 
     pub(crate) fn content_list(&self, a: &Args) -> Result<Value> {

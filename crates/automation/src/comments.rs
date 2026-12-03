@@ -538,8 +538,13 @@ impl Automation {
             let edit = image.edit(page, &info, at, kind == "initials", &author).ok_or_else(|| ToolError::InvalidArgs("at must be finite".into()))?;
             return self.apply(a, edit);
         }
+        let font = self.comment_font(a)?;
+        if font.is_some() && !matches!(kind, "text" | "date") {
+            return Err(ToolError::InvalidArgs("font_file is only for type text or date".into()));
+        }
         let text_at = |t: &str| {
-            let w = (pdfcraft_engine::annot_text::text_width(t, size) + 8.0).clamp(20.0, 600.0);
+            let w = pdfcraft_engine::annot_text::longest_line(t, size, font.as_ref());
+            let w = (w + 8.0).clamp(20.0, 600.0);
             let h = size * 1.2 + 6.0;
             let rect = pdfcraft_engine::text_box_at(i64::from(info.rotation), at, w, h).unwrap_or([at[0], at[1] - h, at[0] + w, at[1]]);
             Shape::Typewriter { rect, font_size: size }
@@ -588,7 +593,13 @@ impl Automation {
         if let Some(color) = requested_color {
             style.color = color;
         }
+        style.font = font;
         self.apply(a, Edit::AddAnnotation(NewAnnotation { page, shape, style, contents, author }))
+    }
+
+    /// `font_file`: the installed font a comment's text is written in.
+    fn comment_font(&self, a: &Args) -> Result<Option<pdfcraft_engine::SystemFace>> {
+        self.font_file_bytes(a)?.map(pdfcraft_engine::SystemFace::new).transpose().map_err(ToolError::InvalidArgs)
     }
 
     pub(crate) fn comment_reply(&mut self, a: &Args) -> Result<Value> {
@@ -659,6 +670,9 @@ impl Automation {
                 return Err(ToolError::InvalidArgs("font_size must be 1–400 pt".into()));
             }
             edits.push(Edit::FontSizeAnnotation { page, index, size });
+        }
+        if let Some(font) = self.comment_font(a)? {
+            edits.push(Edit::FontAnnotation { page, index, font: Some(font) });
         }
         if let Some(r) = a.nums::<4>("rect")? {
             // The rectangle as comment_list reports it: where the comment is drawn.

@@ -16,7 +16,7 @@ pub(crate) fn refuse_foreign_text(doc: &Document, d: &Dict) -> Result<(), AnnotE
     let drawn_elsewhere =
         d.get(b"AP").is_some_and(|ap| doc.resolve(ap).as_dict().is_some_and(|ap| ap.contains(b"N"))) && pdfcraft_fonts::undrawn_mark(d).is_none();
     if drawn_elsewhere
-        && super::draw::installed_face(d).is_none()
+        && super::face::face_for(doc, d).is_none()
         && let Some((what, c)) = appearance::undrawable_text(d)
     {
         return Err(AnnotError::Undrawable(format!(
@@ -53,16 +53,26 @@ pub(crate) fn rich_text(d: &mut Dict) {
         Some(2) => "right",
         _ => "left",
     };
+    // BMU PDF: the chosen font, its name without what would end the CSS value.
+    let family: String = d
+        .get(super::face::FAMILY)
+        .and_then(Object::as_string)
+        .map(PdfString::to_text)
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+        .collect();
+    let family = if family.is_empty() { "Helvetica".to_string() } else { format!("'{family}'") };
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
     let body: String = text.split('\n').map(|line| format!("<p dir=\"ltr\">{}</p>", esc(line.trim_end_matches('\r')))).collect();
     let style = format!(
-        "font-size:{}pt;text-align:{align};color:{hex};font-weight:normal;font-style:normal;font-family:Helvetica;font-stretch:normal",
+        "font-size:{}pt;text-align:{align};color:{hex};font-weight:normal;font-style:normal;font-family:{family};font-stretch:normal",
         n(size)
     );
     let rc = format!(
         "<?xml version=\"1.0\"?><body xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\" xfa:spec=\"2.0.2\" style=\"{style}\">{body}</body>"
     );
-    d.set(b"DS".to_vec(), PdfString::text(&format!("font: Helvetica {}pt; text-align:{align}; color:{hex}", n(size))));
+    d.set(b"DS".to_vec(), PdfString::text(&format!("font: {family} {}pt; text-align:{align}; color:{hex}", n(size))));
     d.set(b"RC".to_vec(), PdfString::text(&rc));
 }
 
@@ -215,7 +225,12 @@ fn fitted_box(doc: &Document, r: ObjRef, text: &str) -> Option<[f64; 4]> {
         let longest = text.lines().map(|l| appearance::text_width(l, size)).fold(0.0, f64::max);
         (longest + 2.0 * pad + 4.0).clamp(40.0, 300.0)
     };
-    let lines = appearance::wrap(text, size, (w - 2.0 * pad).max(1.0)).len().max(1) as f64;
+    let wrap_width = (w - 2.0 * pad).max(1.0);
+    let lines = match super::face::face_for(doc, &d) {
+        Some(face) => appearance::face_wrap(&face, text, size, wrap_width).len(),
+        None => appearance::wrap(text, size, wrap_width).len(),
+    }
+    .max(1) as f64;
     Some([x0, top - lines * size * 1.2 - 2.0 * pad - 2.0, x0 + w, top])
 }
 
@@ -531,7 +546,7 @@ fn apply_text_box(doc: &mut Document, r: ObjRef, rect: [f64; 4], meta: &Meta, ne
     }
 }
 
-fn border_width_of(d: &Dict) -> f64 {
+pub(crate) fn border_width_of(d: &Dict) -> f64 {
     appearance::border_width(d)
 }
 

@@ -779,8 +779,7 @@ impl PdfCraftApp {
     fn commit_open_fill_text(&mut self, id: pdfcraft_engine::DocId) -> bool {
         let Some(i) = self.views.iter().position(|v| v.id == id) else { return true };
         let Some(tb) = self.views[i].fill_text.clone() else { return true };
-        let text = tb.text.trim().to_string();
-        if text.is_empty() {
+        if tb.text.trim().is_empty() {
             if let Some(view) = self.views.get_mut(i) {
                 view.fill_text = None;
             }
@@ -788,7 +787,7 @@ impl PdfCraftApp {
         }
         let author = self.comment_prefs.author.clone();
         let rotation = self.session.get(id).map_or(0, |doc| crate::comments::page_rotation(&doc.info, tb.page));
-        let edit = crate::fill_sign::typed_with_color(tb.page, tb.at, &text, tb.size, rotation, &author, tb.color);
+        let edit = tb.edit(rotation, &author, self.fill_text_font.as_ref().map(|f| &f.face));
         if self.apply_edit(edit) {
             if let Some(view) = self.views.get_mut(i) {
                 view.fill_text = None;
@@ -906,6 +905,7 @@ fn comment_page(edit: &Edit) -> Option<usize> {
         | Edit::StyleAnnotation { page, .. }
         | Edit::FillAnnotation { page, .. }
         | Edit::FontSizeAnnotation { page, .. }
+        | Edit::FontAnnotation { page, .. }
         | Edit::SetAnnotationInfo { page, .. } => Some(*page),
         _ => None,
     }

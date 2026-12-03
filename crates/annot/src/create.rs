@@ -387,6 +387,7 @@ pub fn add_annotation(doc: &mut Document, new: &NewAnnotation, meta: &Meta) -> R
                 d.set(b"C".to_vec(), rgb(f));
             }
             border(&mut d);
+            super::face::choose(doc, &mut d, style.font.as_ref())?;
             rich_text(&mut d);
             // The text is laid out for the page as displayed, like a stamp's label.
             if !matches!(new.shape, Shape::Callout { .. }) {

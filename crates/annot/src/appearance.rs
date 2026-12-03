@@ -301,7 +301,7 @@ fn stamp_turn(d: &Dict) -> i64 {
 
 /// The page `/Rotate` a text box's or Fill & Sign text's lines are turned back by
 /// (`/PCTextRotate`, written when it is added to a turned page).
-fn text_turn(d: &Dict) -> i64 {
+pub(crate) fn text_turn(d: &Dict) -> i64 {
     d.get(b"PCTextRotate").and_then(Object::as_int).unwrap_or(0).rem_euclid(360) / 90 * 90
 }
 
@@ -433,7 +433,7 @@ fn combining(c: char) -> bool {
 
 /// [`wrap`] measured in `face`, a word wider than the box broken between clusters, so a Thai
 /// vowel or tone mark stays with its letter.
-fn face_wrap(face: &pdfcraft_fonts::system_face::SystemFace, text: &str, size: f64, width: f64) -> Vec<String> {
+pub(crate) fn face_wrap(face: &pdfcraft_fonts::system_face::SystemFace, text: &str, size: f64, width: f64) -> Vec<String> {
     let fits = |s: &str| face_width(face, s, size) <= width;
     let mut lines = Vec::new();
     for para in text.split(['\n', '\r']) {
@@ -459,6 +459,26 @@ fn face_wrap(face: &pdfcraft_fonts::system_face::SystemFace, text: &str, size: f
         lines.push(line);
     }
     lines
+}
+
+/// BMU PDF: the width of the longest line of `text`, measured as [`text_box_size`] does.
+pub fn longest_line(text: &str, size: f64, chosen: Option<&pdfcraft_fonts::system_face::SystemFace>) -> f64 {
+    let face = pdfcraft_fonts::system_face::drawing(chosen, text);
+    text.lines().map(|l| face.map_or_else(|| text_width(l, size), |f| face_width(f, l, size))).fold(0.0, f64::max)
+}
+
+/// BMU PDF: the displayed width and height a new text box gets for `text` with `pad` inside its
+/// edges: as wide as its longest line (40–300 pt), as tall as its lines. Measured in the face it is
+/// drawn in when `chosen` was chosen for it ([`pdfcraft_fonts::system_face::drawing`]).
+pub fn text_box_size(text: &str, size: f64, pad: f64, chosen: Option<&pdfcraft_fonts::system_face::SystemFace>) -> [f64; 2] {
+    let face = pdfcraft_fonts::system_face::drawing(chosen, text);
+    let longest = longest_line(text, size, chosen);
+    let w = (longest + 2.0 * pad + 4.0).clamp(40.0, 300.0);
+    let lines = match face {
+        Some(f) => face_wrap(f, text, size, w - 2.0 * pad).len(),
+        None => wrap(text, size, w - 2.0 * pad).len(),
+    };
+    [w, lines.max(1) as f64 * size * 1.2 + 2.0 * pad + 2.0]
 }
 
 /// [`build`], a text box drawn in `face` when one is given (BMU PDF).
@@ -1053,7 +1073,8 @@ fn draw_free_text(context: &AppearanceContext<'_>, mut drawing: AppearanceDrawin
             }
             y -= size * 1.2;
         }
-        let mappings: Vec<_> = placed.iter().flat_map(|(_, _, run)| run.glyphs.iter().map(|g| (g.text.clone(), g.id))).collect();
+        let mappings: Vec<_> =
+            placed.iter().flat_map(|(_, _, run)| pdfcraft_fonts::thai_face::texts(run).into_iter().zip(run.glyphs.iter().map(|g| g.id))).collect();
         if !mappings.is_empty() {
             let resource = pdfcraft_fonts::embedding::embed_mapping(f.doc, &mut fonts, &f.face.bytes, &f.face.family, &mappings).ok()?;
             out.extend(format!("/{resource} {} Tf\n", n(size)).bytes());
