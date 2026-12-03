@@ -130,3 +130,7 @@ Custom code sets aren't supported yet.
 
 Not yet: pattern locales, struct-tree/alt-text cleanup, re-encoding of DCT images (they are removed
 instead).
+
+## Document metadata
+
+Apply Redactions removes the `/Info` entries and the catalog's and pages' XMP that repeat the removed text (`metadata.rs`, #2448). When the removed text can't be known in full (a glyph without a known character, a form removed unread), every `/Info` string and every XMP packet goes. A PDF/A or PDF/UA identification in a removed packet is not written back. Bookmarks, attachments and comments elsewhere that repeat the text are not searched.
