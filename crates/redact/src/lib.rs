@@ -57,9 +57,10 @@ pub enum RedactError {
     UnreadableMark(usize),
     #[error("redaction could not be verified: {0} item(s) were still found under the marks, so nothing was changed")]
     Residue(usize),
-    /// A mark's overlay text has a character Helvetica can't draw; nothing was redacted.
+    /// A tiling pattern that stays in the file may hold redacted content; nothing was redacted.
     #[error("page {page} cannot be redacted safely: {reason}; nothing was changed")]
     Pattern { page: usize, reason: PatternProblem },
+    /// A mark's overlay text has a character Helvetica can't draw; nothing was redacted.
     #[error("{0}")]
     Undrawable(String),
     #[error(
