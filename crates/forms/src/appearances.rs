@@ -62,19 +62,29 @@ pub fn with_field_appearances_cached(doc: &Document, cache: &mut FieldAppearance
                 continue;
             }
             let inputs = appearance_inputs(doc, w);
-            let stream = match cache.get(w.obj, &inputs) {
-                Some(stream) => stream,
+            // An appearance drawn in a Thai face isn't kept: its font is an object of one copy.
+            let (stream, thai) = match cache.get(w.obj, &inputs) {
+                Some(stream) => (stream, None),
                 None => {
-                    let stream = match f.kind {
-                        FieldKind::CheckBox | FieldKind::Radio => appearance::button_state_shown(doc, &f, w, state.as_deref() != Some("Off")),
-                        FieldKind::PushButton => appearance::push_button_shown(doc, &f, w),
-                        _ => appearance::field_appearance_drawn(doc, &f, w, &f.value, true).0,
+                    let (stream, thai) = match f.kind {
+                        FieldKind::CheckBox | FieldKind::Radio => (appearance::button_state_shown(doc, &f, w, state.as_deref() != Some("Off")), None),
+                        FieldKind::PushButton => (appearance::push_button_shown(doc, &f, w), None),
+                        _ => appearance::field_appearance_unembedded(doc, &f, w, &f.value),
                     };
-                    cache.insert(w.obj, inputs, &stream);
-                    stream
+                    if thai.is_none() {
+                        cache.insert(w.obj, inputs, &stream);
+                    }
+                    (stream, thai)
                 }
             };
             let target = copy.get_or_insert_with(|| doc.clone());
+            let stream = match thai {
+                None => stream,
+                Some(thai) => match appearance::embed_thai(target, stream, &thai) {
+                    Some(stream) => stream,
+                    None => appearance::field_appearance_drawn(target, &f, w, &f.value, true).0,
+                },
+            };
             let ap = target.add(Object::Stream(stream));
             let mut fresh = Dict::new();
             match &state {

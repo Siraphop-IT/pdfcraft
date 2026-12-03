@@ -52,7 +52,9 @@ let cells: Vec<table::Cell> = grid.cells_for(names)?;      // "Table1_1", "Table
   and the form sets `/NeedAppearances`, so other viewers draw the field from its value with fonts
   that have them. Not in a document that declares PDF/A, which forbids that flag (`declares_pdfa`).
   `undrawn_fields` lists the marked fields; the engine reports each edit that draws one, and
-  flattening refuses to make that `?` permanent.
+  flattening refuses to make that `?` permanent. BMU PDF: Thai is drawn instead, in
+  an installed (or built-in) Thai face embedded in the appearance, except in comb fields and button
+  captions.
 - Displaying a form that leaves its appearances to the viewer (`/NeedAppearances`, or a text or
   choice widget with no `/AP /N`): `with_field_appearances` returns a copy with those widgets
   drawn from their values, as typing them would draw them; the engine shows and prints that copy

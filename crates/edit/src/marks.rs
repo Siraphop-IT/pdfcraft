@@ -1,4 +1,4 @@
-use super::{Document, EditError, Object, Rgb, added};
+use super::{Document, EditError, Object, Rgb, added, marks_thai};
 
 /// The kinds of page marks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,13 +61,18 @@ impl Default for HeaderFooter {
 }
 
 impl HeaderFooter {
-    /// The first character [`add_header_footer`] would refuse, because the standard fonts can't
-    /// draw it (#125). Tokens only add ASCII (Bates prefixes and suffixes are part of the
+    /// The first character [`add_header_footer`] would refuse, because neither the standard fonts
+    /// (#125) nor, for Thai, a face installed or built in can draw it. Tokens only add ASCII (Bates prefixes and suffixes are part of the
     /// template), so checking the templates, split as `expand`'s output is, covers every page
     /// (and a `\r` that would be drawn is refused too). The dialog asks this too, so its preview
     /// never offers text that applying refuses (#2013).
     pub fn first_undrawable(&self) -> Option<char> {
-        self.text.iter().flat_map(|t| t.lines()).find_map(pdfcraft_fonts::first_non_win_ansi)
+        self.thai_face().err()
+    }
+
+    /// The face for the lines the standard fonts can't draw (Thai), or the character to refuse.
+    pub(crate) fn thai_face(&self) -> Result<Option<pdfcraft_fonts::thai_face::ThaiFace>, char> {
+        marks_thai::face_for(self.text.iter().flat_map(|t| t.lines()), self.text.iter().any(|t| t.contains("<<")))
     }
 
     /// The room the header and the footer take at the top and the bottom of a page, in points:
@@ -139,12 +144,17 @@ pub struct Watermark {
 }
 
 impl Watermark {
-    /// The first character of a text watermark [`add_watermark`] would refuse, because the
-    /// standard fonts can't draw it (#125). A picture watermark draws no text.
+    /// The first character of a text watermark [`add_watermark`] would refuse, because neither the
+    /// standard fonts (#125) nor, for Thai, a face installed or built in can draw it. A picture watermark draws no text.
     pub fn first_undrawable(&self) -> Option<char> {
+        self.thai_face().err()
+    }
+
+    /// The face for the lines the standard fonts can't draw (Thai), or the character to refuse.
+    pub(crate) fn thai_face(&self) -> Result<Option<pdfcraft_fonts::thai_face::ThaiFace>, char> {
         match self.source {
-            Some(_) => None,
-            None => self.text.trim().lines().find_map(pdfcraft_fonts::first_non_win_ansi),
+            Some(_) => Ok(None),
+            None => marks_thai::face_for(self.text.trim().lines(), false),
         }
     }
 }
