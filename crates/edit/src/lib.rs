@@ -67,6 +67,7 @@ pub use added::{
 
 mod apply;
 mod marks;
+mod marks_thai;
 mod place;
 
 pub use apply::{add_background, add_header_footer, add_watermark, marks_present, remove_marks};

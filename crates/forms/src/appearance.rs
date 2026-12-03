@@ -13,7 +13,9 @@
 //! Acrobat keeps a value its field font can't show: the value itself is stored as typed,
 //! [`field_appearance_drawn`] returns the first such character, and the caller marks the widget
 //! (`pdfcraft_fonts::UNDRAWN_MARK`) and asks other viewers to redraw the field
-//! (`/NeedAppearances`). Widths are the field font's own (its `/Widths`, or the standard-14
+//! (`/NeedAppearances`). BMU PDF: Thai it can't hold is drawn instead, in the face comments use,
+//! embedded (`pdfcraft_fonts::thai_face`); not in a comb field, whose cells split letters from
+//! their marks. Widths are the field font's own (its `/Widths`, or the standard-14
 //! metrics), Helvetica's when Helvetica stands in, and one em per full-width character in
 //! composite fonts.
 //!
@@ -23,6 +25,7 @@
 
 use pdfcraft_cos::{Dict, Document, Object, Stream};
 use pdfcraft_fonts::pdf::Metrics;
+use pdfcraft_fonts::thai_face::{self, FaceGlyphs, ThaiFace};
 use pdfcraft_fonts::{UnicodeCMap, cjk_width, helvetica_width, literal, win_ansi, wrap_with};
 
 use crate::{Field, FieldKind, Widget, acroform, flags};
@@ -138,7 +141,8 @@ impl TextBox {
         let shown: String = if self.password { "*".repeat(text.chars().count()) } else { text.to_string() };
         // The font the appearance would choose for this text.
         let can_show = |enc: &FontText| if self.multiline { shown.split(['\n', '\r']).all(|l| enc.can_encode(l)) } else { enc.can_encode(&shown) };
-        let font = self.font.as_ref().filter(|enc| can_show(enc)).unwrap_or(&FontText::WinAnsi);
+        let stand_in = FontText::stand_in(&shown);
+        let font = self.font.as_ref().filter(|enc| can_show(enc)).unwrap_or(&stand_in);
         let width_of = |t: &str, size: f64| font.width(t, size);
         // The smallest an automatic size goes ([`auto_text_size_by`]).
         let size = self.size.unwrap_or(4.0);
@@ -299,12 +303,20 @@ enum FontText {
     Simple(Box<Metrics>),
     /// A composite font with a predefined Unicode CMap.
     Unicode(UnicodeCMap),
+    /// BMU PDF: Thai no other font here can hold, shaped and drawn glyph by glyph.
+    Thai(ThaiFace),
 }
 
 impl FontText {
+    /// What draws `text` when the form's own font can't: Helvetica, or a Thai face for Thai.
+    fn stand_in(text: &str) -> Self {
+        thai_face::for_text(text).map_or(Self::WinAnsi, Self::Thai)
+    }
+
     fn encode(&self, s: &str) -> Vec<u8> {
         match self {
-            Self::WinAnsi => win_ansi(s),
+            // Thai is shown as shaped glyphs; a line that can't be shaped comes out as `?`.
+            Self::WinAnsi | Self::Thai(_) => win_ansi(s),
             // Selection checks every displayed string first; wrapping only removes line breaks.
             Self::Simple(metrics) => metrics.encode(&s.replace('\t', " ")).unwrap_or_default(),
             Self::Unicode(cmap) => cmap.encode(s),
@@ -328,6 +340,7 @@ impl FontText {
                 s.chars().map(|c| if c == '\t' { ' ' } else { c }).find(|c| metrics.encode(c.encode_utf8(&mut [0; 4])).is_none())
             }
             Self::Unicode(cmap) => cmap.first_unencodable(s),
+            Self::Thai(_) => None,
         }
     }
 
@@ -340,6 +353,7 @@ impl FontText {
                 None => helvetica_width(s, size),
             },
             Self::Unicode(_) => cjk_width(s, size),
+            Self::Thai(face) => face.width(s, size),
         }
     }
 }
@@ -688,22 +702,57 @@ pub fn list_rows(doc: &Document, f: &Field, w: &Widget) -> ListRows {
 
 /// The appearance of a text or choice field's widget showing `values`. Characters its font can't
 /// hold come out as `?`; [`field_appearance_drawn`] says which.
-pub fn field_appearance(doc: &Document, f: &Field, w: &Widget, values: &[String]) -> Stream {
+pub fn field_appearance(doc: &mut Document, f: &Field, w: &Widget, values: &[String]) -> Stream {
     field_appearance_as(doc, f, w, values, true)
 }
 
 /// [`field_appearance`], where `format` false means `values` are already what to show (a
 /// custom Format script ran).
-pub fn field_appearance_as(doc: &Document, f: &Field, w: &Widget, values: &[String], format: bool) -> Stream {
+pub fn field_appearance_as(doc: &mut Document, f: &Field, w: &Widget, values: &[String], format: bool) -> Stream {
     field_appearance_drawn(doc, f, w, values, format).0
 }
 
 /// [`field_appearance_as`] with the first character it drew as `?` because the field's font can't
 /// hold it: the form's font is a simple (WinAnsi) font, Helvetica stands in for one PdfCraft can't
 /// write with (an embedded subset, `Identity-H`), or a UCS-2 CMap meets a character beyond U+FFFF.
-pub fn field_appearance_drawn(doc: &Document, f: &Field, w: &Widget, values: &[String], format: bool) -> (Stream, Option<char>) {
-    let (stream, unencodable, _) = field_appearance_fit(doc, f, w, values, format);
-    (stream, unencodable)
+/// A Thai face it draws with is embedded into `doc`.
+pub fn field_appearance_drawn(doc: &mut Document, f: &Field, w: &Widget, values: &[String], format: bool) -> (Stream, Option<char>) {
+    let drawn = field_appearance_fit(doc, f, w, values, format, true);
+    let Some(thai) = &drawn.thai else { return (drawn.stream, drawn.unencodable) };
+    match embed_thai(doc, drawn.stream, thai) {
+        Some(stream) => (stream, drawn.unencodable),
+        // A face that can't be embedded: Helvetica's `?`, reported.
+        None => {
+            let plain = field_appearance_fit(doc, f, w, values, format, false);
+            (plain.stream, plain.unencodable)
+        }
+    }
+}
+
+/// [`field_appearance_drawn`] before its Thai face, if it has one, is in the document
+/// ([`embed_thai`]): what can be drawn without changing the document, and kept for later.
+pub(crate) fn field_appearance_unembedded(doc: &Document, f: &Field, w: &Widget, values: &[String]) -> (Stream, Option<ThaiGlyphs>) {
+    let drawn = field_appearance_fit(doc, f, w, values, true, true);
+    (drawn.stream, drawn.thai)
+}
+
+/// The Thai face an appearance is drawn with, and the glyphs it shows.
+pub(crate) type ThaiGlyphs = (ThaiFace, FaceGlyphs);
+
+/// The resource name of the Thai face in a field's appearance: the first one `embed_mapping` gives.
+const THAI_FONT: &str = "PCFull0";
+
+/// Embed the Thai face `stream` shows its glyphs in.
+pub(crate) fn embed_thai(doc: &mut Document, mut stream: Stream, (face, glyphs): &ThaiGlyphs) -> Option<Stream> {
+    let mut fonts = Dict::new();
+    let name = glyphs.embed(doc, &mut fonts, *face).ok().filter(|name| name == THAI_FONT)?;
+    let font = fonts.get(name.as_bytes())?.clone();
+    let mut res = stream.dict.get(b"Resources").and_then(Object::as_dict).cloned()?;
+    let mut own = res.get(b"Font").and_then(Object::as_dict).cloned()?;
+    own.set(name.into_bytes(), font);
+    res.set(b"Font".to_vec(), Object::Dict(own));
+    stream.dict.set(b"Resources".to_vec(), Object::Dict(res));
+    Some(stream)
 }
 
 /// A text value that its box cuts off at the field's font size (#4018).
@@ -736,11 +785,23 @@ pub fn value_overflow(doc: &Document, f: &Field, w: &Widget) -> Option<Overflow>
     if f.kind != FieldKind::Text {
         return None;
     }
-    field_appearance_fit(doc, f, w, &f.value, true).2
+    field_appearance_fit(doc, f, w, &f.value, true, true).overflow
 }
 
-/// [`field_appearance_drawn`], and whether the text drawn is cut off by the box.
-fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String], format: bool) -> (Stream, Option<char>, Option<Overflow>) {
+/// What [`field_appearance_fit`] drew.
+struct Drawn {
+    stream: Stream,
+    /// The first character drawn as `?`.
+    unencodable: Option<char>,
+    /// Whether the text drawn is cut off by the box.
+    overflow: Option<Overflow>,
+    /// The Thai face the stream uses and doesn't have yet ([`embed_thai`]).
+    thai: Option<ThaiGlyphs>,
+}
+
+/// [`field_appearance_drawn`], and whether the text drawn is cut off by the box. `use_thai` false
+/// leaves Thai the field's font can't hold to Helvetica (`?`).
+fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String], format: bool, use_thai: bool) -> Drawn {
     // The Format event: what is shown, not what is stored.
     let formatted: Vec<String>;
     let values = if format
@@ -776,8 +837,25 @@ fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String]
     };
     let (font_name, font_obj, enc) = match dr_font(doc, &da.font).filter(|(_, enc)| can_show(enc)) {
         Some((o, enc)) => (da.font.clone(), o, enc),
-        None => ("Helv".to_string(), helvetica(), FontText::WinAnsi),
+        None => {
+            // A list box draws every option in one font. A comb's cells would split Thai letters
+            // from their marks.
+            let stand_in = match f.kind {
+                _ if !use_thai || f.is_comb() => FontText::WinAnsi,
+                FieldKind::List => FontText::stand_in(&f.options.iter().map(|(_, display)| display.as_str()).collect::<Vec<_>>().join("\n")),
+                _ => FontText::stand_in(&text),
+            };
+            ("Helv".to_string(), helvetica(), stand_in)
+        }
     };
+    let thai = match &enc {
+        FontText::Thai(face) => Some(*face),
+        _ => None,
+    };
+    let mut glyphs = FaceGlyphs::default();
+    // How far a Thai line's ink reaches below and above its baseline (em), where stacked marks or
+    // descenders go past Helvetica's -0.207 and 0.718.
+    let thai_reach = |line: &str| thai.and_then(|face| face.reach(line)).map(|[lo, hi]| [lo.min(-0.207), hi.max(0.718)]);
     let width_of = |text: &str, size: f64| enc.width(text, size);
     let (mut c, bw) = frame(doc, &wd, width, height);
     let pad = 2.0 + bw;
@@ -786,11 +864,16 @@ fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String]
     let mut body: Vec<u8> = Vec::new();
     // The first character drawn that the font can't hold (drawn as `?`), for the caller to report.
     let mut unencodable: Option<char> = None;
-    let mut show = |body: &mut Vec<u8>, x: f64, y: f64, text: &str| {
+    let mut show = |body: &mut Vec<u8>, x: f64, y: f64, size: f64, text: &str| {
         // A line break in a single-line value is a space, as in viewers (multiline text is split).
         let text: String = text.chars().map(|c| if matches!(c, '\n' | '\r') { ' ' } else { c }).collect();
+        if let Some(run) = thai.and_then(|face| face.shape(&text)) {
+            body.extend(format!("/{THAI_FONT} {} Tf\n", n(size)).bytes());
+            glyphs.show(body, &run, x, y, size);
+            return;
+        }
         if unencodable.is_none() {
-            unencodable = enc.first_unencodable(&text);
+            unencodable = if thai.is_some() { pdfcraft_fonts::first_undrawable(&text) } else { enc.first_unencodable(&text) };
         }
         body.extend(format!("1 0 0 1 {} {} Tm ", n(x), n(y)).bytes());
         body.extend(literal(&enc.encode(&text)));
@@ -821,7 +904,7 @@ fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String]
                 if values.contains(export) {
                     c.push_str(&format!("0.6 0.75 0.86 rg\n{} {} {} {} re f\n", n(bw), n(y - line), n(width - 2.0 * bw), n(line)));
                 }
-                show(&mut body, pad, y - line + size * 0.25, display);
+                show(&mut body, pad, y - line + size * 0.25, size, display);
                 y -= line;
             }
         }
@@ -831,18 +914,19 @@ fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String]
                 if size == 0.0 {
                     size = auto_text_size(&text, inner_w, height - 2.0 * pad, true, width_of);
                 }
-                let mut y = height - pad - size * 0.85;
                 let lines = wrap_with(&text, size, inner_w, width_of);
+                // The first line hangs from the top by its ascent: higher for stacked Thai marks.
+                let mut y = height - pad - size * lines.first().and_then(|l| thai_reach(l)).map_or(0.85, |[_, hi]| hi.max(0.85));
                 // The lines whose descent stays inside the border; the rest are cut off.
                 let mut room = 0;
                 for line in &lines {
                     if y < -size {
                         break;
                     }
-                    if y - 0.207 * size >= bw - 0.01 {
+                    if y - thai_reach(line).map_or(0.207, |[lo, _]| -lo) * size >= bw - 0.01 {
                         room += 1;
                     }
-                    show(&mut body, x_for(line, size), y, line);
+                    show(&mut body, x_for(line, size), y, size, line);
                     y -= size * 1.15;
                 }
                 if room < lines.len() {
@@ -859,12 +943,18 @@ fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String]
                         auto_text_size(&text, inner_w, height - 2.0 * pad, false, width_of)
                     };
                 }
-                // Centre Helvetica's ascent (0.718) and descent (0.207) vertically.
-                let y = (height - 0.925 * size) / 2.0 + 0.207 * size;
+                // Centre Helvetica's ascent (0.718) and descent (0.207) vertically, or how far Thai
+                // reaches, which an automatic size also keeps inside the padding.
+                let [lo, hi] = thai_reach(&text).unwrap_or([-0.207, 0.718]);
+                let em = hi - lo;
+                if da.size == 0.0 && thai.is_some() {
+                    size = size.min((height - 2.0 * pad) / em).max(4.0);
+                }
+                let y = (height - em * size) / 2.0 - lo * size;
                 // The clip box is inside the border; a line taller than it is cut at the top and bottom.
                 let room_h = height - 2.0 * bw;
-                if 0.925 * size > room_h + 0.01 {
-                    overflow = Some(Overflow::High { height: 0.925 * size, room: room_h, size });
+                if em * size > room_h + 0.01 {
+                    overflow = Some(Overflow::High { height: em * size, room: room_h, size });
                 }
                 if comb {
                     let cells = f.max_len.unwrap_or(1).max(1);
@@ -872,14 +962,14 @@ fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String]
                     c.push_str(&comb_dividers(doc, &wd, width, height, cells));
                     for (i, ch) in text.chars().take(cells).enumerate() {
                         let s = ch.to_string();
-                        show(&mut body, cell * i as f64 + (cell - width_of(&s, size)) / 2.0, y, &s);
+                        show(&mut body, cell * i as f64 + (cell - width_of(&s, size)) / 2.0, y, size, &s);
                     }
                 } else {
                     let tw = width_of(&text.replace(['\n', '\r'], " "), size);
                     if overflow.is_none() && tw > inner_w + 0.01 {
                         overflow = Some(Overflow::Wide { width: tw, room: inner_w, size });
                     }
-                    show(&mut body, x_for(&text, size), y, &text);
+                    show(&mut body, x_for(&text, size), y, size, &text);
                 }
             }
         }
@@ -911,7 +1001,8 @@ fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String]
     d.set(b"Resources".to_vec(), Object::Dict(res));
     // Nothing drawn is nothing cut, however small the box.
     let overflow = overflow.filter(|_| !text.is_empty());
-    (Stream::flate(d, &content), unencodable, overflow)
+    let thai = thai.filter(|_| !glyphs.is_empty()).map(|face| (face, glyphs));
+    Drawn { stream: Stream::flate(d, &content), unencodable, overflow, thai }
 }
 
 /// On/Off appearances for a check box or radio button that has none (a check mark or a dot,

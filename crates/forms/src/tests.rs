@@ -967,6 +967,79 @@ fn text_a_field_font_cannot_hold_is_kept_marked_and_redrawn_elsewhere() {
     assert!(need_appearances(&doc));
 }
 
+/// BMU PDF: Thai typed into a field whose `/DA` font (Helvetica, WinAnsi) can't hold it is drawn in
+/// the installed (or built-in) Thai face, embedded: nothing is marked and other viewers aren't asked
+/// to redraw. The `/DA` is kept, and stacked marks and descenders stay inside the box. Adapted from
+/// upstream's #6632.
+#[test]
+fn thai_a_field_font_cannot_hold_is_drawn_in_a_thai_face() {
+    let objs: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Annots [6 0 R 7 0 R 8 0 R 9 0 R] >>".into(),
+        "<< /Fields [6 0 R 7 0 R 8 0 R 9 0 R] /DA (/Helv 0 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /DA (/Helv 0 Tf 0 g) /V (Ada) /Rect [50 700 250 720] /P 3 0 R >>".into(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (big) /DA (/Helv 16 Tf 0 g) /Rect [50 600 350 640] /P 3 0 R >>".into(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (note) /Ff 4096 /DA (/Helv 12 Tf 0 g) /Rect [50 400 350 500] /P 3 0 R >>".into(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (comb) /Ff 16777216 /MaxLen 13 /DA (/Helv 12 Tf 0 g) /Rect [50 300 350 320] /P 3 0 R >>".into(),
+    ];
+    let mut doc = document(&objs);
+    let thai = "ชื่อ: บุญฤทธิ์ น้ำฎู";
+    let Some(face) = pdfcraft_fonts::thai_face::for_text(thai) else { return };
+    set_value(&mut doc, "name", &FieldValue::Text(thai.into())).unwrap();
+    set_value(&mut doc, "big", &FieldValue::Text(thai.into())).unwrap();
+    set_value(&mut doc, "note", &FieldValue::Text(format!("น้ำฎู {thai}\nปั้น ฎู"))).unwrap();
+    let reopened = reopen(&doc);
+    assert!(undrawn_fields(&reopened).is_empty() && !need_appearances(&reopened));
+    let (lo, hi) = (face.reach("ฎู").unwrap()[0], face.reach("น้ำ").unwrap()[1]);
+    for (name, height) in [("name", 20.0), ("big", 40.0), ("note", 100.0)] {
+        let all = fields(&reopened);
+        let wd = reopened.get(field(&all, name).widgets[0].obj).as_dict().unwrap().clone();
+        assert!(wd.get(b"DA").and_then(|o| o.as_string()).is_some_and(|s| s.to_text().starts_with("/Helv ")), "the /DA is kept");
+        let n = wd.get(b"AP").unwrap().as_dict().unwrap().reference(b"N").unwrap();
+        let Object::Stream(s) = &*reopened.get(n) else { panic!() };
+        let ap = String::from_utf8_lossy(&s.decoded().unwrap()).into_owned();
+        assert!(!ap.contains("(?") && ap.contains("/PCFull0 "), "{ap}");
+        let fonts = s.dict.get(b"Resources").and_then(|r| r.as_dict()).and_then(|r| r.get(b"Font")).and_then(|f| f.as_dict()).unwrap();
+        assert!(reopened.resolve(fonts.get(b"PCFull0").unwrap()).as_dict().unwrap().contains(b"ToUnicode"));
+        let size: f64 = ap.split("/PCFull0 ").nth(1).and_then(|s| s.split(' ').next()).and_then(|s| s.parse().ok()).unwrap();
+        // The first glyph shown is a letter on the first line's baseline.
+        let y: f64 = ap.split(" Tm").next().and_then(|s| s.rsplit(' ').next()).and_then(|s| s.parse().ok()).unwrap();
+        assert!(y + hi * size <= height + 1e-3 && y + lo * size >= -1e-3, "{name}: {y} at {size} in {height}");
+    }
+    let programs = reopened.scan_objects().filter(|(_, o)| matches!(&**o, Object::Stream(s) if s.dict.contains(b"PCFullFont"))).count();
+    assert_eq!(programs, 1, "the fields share one font program");
+    // A comb's cells would split letters from their marks: still reported.
+    set_value(&mut doc, "comb", &FieldValue::Text("ก้".into())).unwrap();
+    assert!(need_appearances(&doc));
+}
+
+/// BMU PDF: a Thai value without an appearance is drawn in the viewer's copy, each time it is asked
+/// for: its font belongs to that copy.
+#[test]
+fn a_thai_value_without_an_appearance_is_drawn_in_every_copy() {
+    if pdfcraft_fonts::thai_face::for_text("กข").is_none() {
+        return;
+    }
+    let doc = document(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>".into(),
+        "<< /Fields [5 0 R] /DA (/Helv 12 Tf 0 g) >>".into(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (a) /V <FEFF0E010E02> /Rect [50 700 250 720] /P 3 0 R >>".into(),
+    ]);
+    let mut cache = FieldAppearanceCache::default();
+    for _ in 0..2 {
+        let copy = with_field_appearances_cached(&doc, &mut cache).unwrap();
+        let wd = copy.get(fields(&copy)[0].widgets[0].obj).as_dict().unwrap().clone();
+        let n = wd.get(b"AP").unwrap().as_dict().unwrap().reference(b"N").unwrap();
+        let Object::Stream(s) = &*copy.get(n) else { panic!() };
+        let fonts = s.dict.get(b"Resources").and_then(|r| r.as_dict()).and_then(|r| r.get(b"Font")).and_then(|f| f.as_dict()).unwrap().clone();
+        assert!(copy.resolve(fonts.get(b"PCFull0").unwrap()).as_dict().is_some_and(|f| f.name(b"Subtype") == Some(b"Type0")));
+    }
+}
+
 /// A document that declares PDF/A can't ask other viewers to redraw its fields (PDF/A forbids
 /// `/NeedAppearances`): the value is still kept and its widget marked, and the flag stays off.
 #[test]
@@ -4464,7 +4537,7 @@ fn state_ap(doc: &Document, w: &Widget, state: &str) -> String {
 fn saved_look(doc: &Document, name: &str) -> String {
     let all = fields(doc);
     let f = field(&all, name);
-    String::from_utf8_lossy(&appearance::field_appearance(doc, f, &f.widgets[0], &f.value).decoded().unwrap()).into_owned()
+    String::from_utf8_lossy(&appearance::field_appearance(&mut doc.clone(), f, &f.widgets[0], &f.value).decoded().unwrap()).into_owned()
 }
 
 /// ISO 32000-2 Table 192 and 12.7.5.2.3: a check box with no appearance shows its `/MK /BC`

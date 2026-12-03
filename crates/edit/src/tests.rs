@@ -5502,6 +5502,62 @@ fn header_and_watermark_drawability_matches_what_applying_refuses() {
     }
 }
 
+/// BMU PDF: Thai in a header, footer or text watermark is drawn in the installed (or built-in) Thai
+/// face, one embedded font shared by every page the mark goes on, beside the mark's standard face.
+/// Where no face here has Thai it is refused, as before. Adapted from upstream's #6632.
+#[test]
+fn thai_headers_footers_and_watermarks_are_drawn_in_a_thai_face() {
+    let blank = String::new;
+    let footer = HeaderFooter {
+        text: [blank(), "หน้า <<1>> บุญฤทธิ์".into(), blank(), blank(), "Plain <<1>>".into(), "น้ำ <<Bates Number#3#1#ก-#>>".into()],
+        underline: true,
+        ..HeaderFooter::default()
+    };
+    let wm = Watermark { text: "ลับ ปั้น\nDRAFT".into(), ..Watermark::default() };
+    let mut doc = fixture();
+    if pdfcraft_fonts::thai_face::for_text("ลับ 1 Aa").is_none() {
+        assert!(add_header_footer(&mut doc, &[0], &footer, false, &cx()).is_err() && add_watermark(&mut doc, &[0], &wm, false).is_err());
+        assert_eq!((footer.first_undrawable(), wm.first_undrawable()), (Some('ห'), Some('ล')));
+        assert!(!doc.is_modified());
+        return;
+    }
+    assert_eq!((footer.first_undrawable(), wm.first_undrawable()), (None, None));
+    add_header_footer(&mut doc, &[0, 1], &footer, false, &cx()).unwrap();
+    add_watermark(&mut doc, &[0, 1], &wm, false).unwrap();
+    // The marks of a later run reuse the font program the first one embedded.
+    add_watermark(&mut doc, &[0, 1], &Watermark { text: "ด่วน".into(), ..Watermark::default() }, true).unwrap();
+    let doc = reopen(&doc);
+    let mut shared = Vec::new();
+    for page in 0..2 {
+        let drawn = streams(&doc, page).concat();
+        assert!(drawn.contains("(Plain ") && !drawn.contains("(?"), "{drawn}");
+        let p = &pdfcraft_model::pages(&doc)[page];
+        let res = doc.resolve(p.dict.get(b"Resources").unwrap());
+        let fonts = doc.resolve(res.as_dict().unwrap().get(b"Font").unwrap()).as_dict().unwrap().clone();
+        let thai: Vec<_> = fonts.iter().filter(|(k, _)| k.starts_with(b"PCThai")).map(|(k, v)| (k.clone(), v.clone())).collect();
+        assert_eq!(thai.len(), 3, "one font for each mark: {fonts:?}");
+        let mut mapped = String::new();
+        for (_, f) in &thai {
+            let f = doc.resolve(f).as_dict().unwrap().clone();
+            mapped += &String::from_utf8_lossy(&stream_bytes(&doc, f.get(b"ToUnicode").unwrap()).unwrap());
+        }
+        assert!(mapped.contains("<0E01>") && !mapped.contains("<>"), "the Bates prefix copies as typed: {mapped}");
+        shared.push(thai);
+    }
+    assert_eq!(shared[0], shared[1], "every page draws with the same fonts");
+    let programs = doc.scan_objects().filter(|(_, o)| matches!(&**o, Object::Stream(s) if s.dict.contains(b"PCFullFont"))).count();
+    assert_eq!(programs, 1, "one copy of the font program");
+}
+
+/// BMU PDF: a mark with characters no Thai face has is refused whole, naming that character.
+#[test]
+fn a_thai_mark_names_the_character_nothing_can_draw() {
+    let wm = |t: &str| Watermark { text: t.into(), ..Watermark::default() };
+    assert_eq!(wm("ลับ 机密").first_undrawable(), Some('机'));
+    assert_eq!(wm("ลับ\rB").first_undrawable(), Some('\r'));
+    assert!(add_watermark(&mut fixture(), &[0], &wm("ลับ 机密"), false).unwrap_err().to_string().contains("U+673A"));
+}
+
 /// #125: page-content tools refuse text the standard fonts can't draw instead of writing `?`,
 /// and leave the document untouched.
 #[test]

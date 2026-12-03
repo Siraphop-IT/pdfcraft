@@ -20,6 +20,7 @@ pub mod source_shaping;
 mod std14;
 mod std14_metrics;
 pub mod system_face;
+pub mod thai_face;
 pub use craft::{
     CRAFT_FONTS, CraftFont, SHIPPORI_MINCHO, document_arabic_font, document_devanagari_font, document_hebrew_font, document_japanese_font,
     document_japanese_font_for_style, document_japanese_fonts_for_style, document_latin_fonts, document_thai_font, ui_arabic_fonts, ui_chinese_fonts,
@@ -123,20 +124,38 @@ pub fn wrap_with(text: &str, size: f64, width: f64, measure: impl Fn(&str, f64) 
                 lines.push(std::mem::take(&mut line));
             }
             line_width = 0.0;
-            for ch in word.chars() {
-                let ch_width = measure(ch.encode_utf8(&mut buf), size);
-                if !line.is_empty() && line_width + ch_width > width {
+            let mut rest = word;
+            while let Some((unit, after)) = unbreakable(rest) {
+                let unit_width: f64 = unit.chars().map(|ch| measure(ch.encode_utf8(&mut buf), size)).sum();
+                if !line.is_empty() && line_width + unit_width > width {
                     lines.push(std::mem::take(&mut line));
                     line_width = 0.0;
                 }
-                line.push(ch);
-                line_width += ch_width;
+                line.push_str(unit);
+                line_width += unit_width;
+                rest = after;
             }
             fresh = line.is_empty();
         }
         lines.push(line);
     }
     lines
+}
+
+/// The start of `word` that a line break may not split, and the rest: one character, or a Thai
+/// letter with the vowels and marks written around it (at most eight characters).
+fn unbreakable(word: &str) -> Option<(&str, &str)> {
+    let follows = |c: char| matches!(c, '\u{0E30}'..='\u{0E3A}' | '\u{0E45}' | '\u{0E47}'..='\u{0E4E}');
+    let mut leading = matches!(word.chars().next()?, '\u{0E40}'..='\u{0E44}');
+    let mut end = word.len();
+    for (k, (i, c)) in word.char_indices().enumerate().skip(1) {
+        if k >= 8 || !(leading || follows(c)) {
+            end = i;
+            break;
+        }
+        leading = false;
+    }
+    word.split_at_checked(end)
 }
 
 /// The WinAnsiEncoding (ISO 32000-2 Annex D) code for `c`, if the encoding has one.
@@ -293,6 +312,16 @@ pub fn literal(bytes: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Thai letter keeps the vowels and marks written around it when a long word is broken, and a
+    /// run of marks alone doesn't make an endless line.
+    #[test]
+    fn wrap_breaks_thai_between_letters() {
+        let em = |s: &str, _: f64| s.chars().count() as f64;
+        assert_eq!(wrap_with("กานำเกม", 1.0, 3.0, em), ["กา", "นำ", "เกม"]);
+        assert_eq!(wrap_with("abcdef", 1.0, 4.0, em), ["abcd", "ef"]);
+        assert!(wrap_with(&"\u{0E49}".repeat(80), 1.0, 8.0, em).len() >= 10);
+    }
 
     #[test]
     fn wrap_keeps_leading_spaces() {

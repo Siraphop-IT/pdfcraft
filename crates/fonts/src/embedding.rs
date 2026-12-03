@@ -418,13 +418,17 @@ impl<'a> ProgramMatch<'a> {
     }
 }
 
-/// The program for `programs.bytes` that this page's `PCFull` resources, or else the first
-/// objects of the document, already have.
+/// The program for `programs.bytes` that this page's `PCFull` resources, or else the newest
+/// and the first objects of the document, already have.
 fn existing_program(doc: &Document, fonts: &Dict, programs: &mut ProgramMatch) -> Option<Object> {
-    written(doc, fonts)
-        .find(|w| programs.written(doc, w))
-        .map(|w| w.program)
-        .or_else(|| doc.scan_objects().take(8192).find_map(|(r, o)| programs.is(doc, r, &o).then_some(Object::Ref(r))))
+    written(doc, fonts).find(|w| programs.written(doc, w)).map(|w| w.program).or_else(|| {
+        // Newest first: a program embedded by an earlier edit is among the last objects, however
+        // many the file came with.
+        let numbers = doc.object_numbers();
+        let older = numbers.len().saturating_sub(8192).min(8192);
+        let order = numbers.iter().rev().take(8192).chain(numbers.iter().take(older)).copied().collect();
+        doc.scan_objects_subset(order).find_map(|(r, o)| programs.is(doc, r, o.ok()?.as_ref()).then_some(Object::Ref(r)))
+    })
 }
 
 /// A `PCFull` resource that [`embed_mapping`] wrote.

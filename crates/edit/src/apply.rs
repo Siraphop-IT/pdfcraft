@@ -1,6 +1,7 @@
 use super::marks::{
     Background, Context, HeaderFooter, MarkKind, Watermark, add_picture_resource, bates_start, expand, matrix_number, n, picture, rgb, shrink_matrix,
 };
+use super::marks_thai::{self, MarkFace};
 use super::place::{
     END, Isolation, add_page_resources, add_resources, begin, check, check_on_top, contents, free_font_name, isolation, page_fonts, page_list, place,
     place_inside_wrapper, stream_tag, text_op, undrawable, wrapper_role,
@@ -31,9 +32,7 @@ fn add_header_footer_in_place(doc: &mut Document, pages: &[usize], hf: &HeaderFo
     if hf.text.iter().all(|t| t.trim().is_empty()) {
         return Err(EditError::Invalid("type the header or footer text first".into()));
     }
-    if let Some(c) = hf.first_undrawable() {
-        return Err(undrawable(c));
-    }
+    let face = hf.thai_face().map_err(undrawable)?;
     if !(hf.font_size.is_finite() && hf.font_size > 0.0 && hf.font_size <= 200.0 && hf.margins.iter().all(|m| m.is_finite() && *m >= 0.0)) {
         return Err(EditError::Invalid("invalid font size or margins".into()));
     }
@@ -73,8 +72,26 @@ fn add_header_footer_in_place(doc: &mut Document, pages: &[usize], hf: &HeaderFo
     }
     let all = page_list(doc);
     let count = all.len();
+    // Thai lines share one embedded font, so every page's text is known before the first is drawn.
+    let mut thai = match (face, pages.first().and_then(|&i| all.get(i))) {
+        (Some(face), Some(first)) => {
+            let mut lines = Vec::new();
+            for k in 0..pages.len() {
+                // Neither sum overflows: the last page's numbers were checked above.
+                let number = hf.start_number.saturating_add(u32::try_from(k).unwrap_or(u32::MAX));
+                let bates = bates0.saturating_add(k as u64);
+                for template in &hf.text {
+                    lines.extend(expand(template, number, count, bates, cx).lines().map(str::to_owned));
+                }
+            }
+            Some(MarkFace::new(doc, first, face, lines.iter().map(String::as_str))?)
+        }
+        _ => None,
+    };
     for (k, &i) in pages.iter().enumerate() {
-        let page = &all[i];
+        let thai_resource = thai.as_ref().map(|t| t.resource(doc, i)).transpose()?;
+        // The Thai font is in the page's resources now: read them again.
+        let page = &if thai.is_some() { page_list(doc)[i].clone() } else { all[i].clone() };
         let (w, h) = page.display_size(doc);
         let number =
             u32::try_from(u64::from(hf.start_number) + k as u64).map_err(|_| EditError::Invalid("the header page numbers are too large".into()))?;
@@ -101,7 +118,7 @@ fn add_header_footer_in_place(doc: &mut Document, pages: &[usize], hf: &HeaderFo
             let line_h = size * 1.2;
             for (li, line) in lines.iter().enumerate() {
                 // Centred and right-aligned text is placed by its width in the chosen face.
-                let tw = hf.font.width(line, size, false, false);
+                let tw = marks_thai::width(face, line, size, |s, size| hf.font.width(s, size, false, false));
                 let x = match slot % 3 {
                     0 => left,
                     1 => (w - tw) / 2.0,
@@ -109,7 +126,10 @@ fn add_header_footer_in_place(doc: &mut Document, pages: &[usize], hf: &HeaderFo
                 };
                 // Headers hang below the top margin; footers sit on the bottom margin.
                 let y = if header { h - top - size * 0.8 - li as f64 * line_h } else { bottom + (lines.len() - 1 - li) as f64 * line_h };
-                body.extend(text_op(x, y, line));
+                match (&mut thai, &thai_resource) {
+                    (Some(thai), Some(name)) if marks_thai::draws(line) => thai.show(&mut body, line, [x, y], size, name, &resource)?,
+                    _ => body.extend(text_op(x, y, line)),
+                }
                 if hf.underline {
                     underlines.push_str(&format!("{} {} {} {} re f\n", n(x), n(y - size * 0.15), n(tw), n((size * 0.06).max(0.4))));
                 }
@@ -150,9 +170,7 @@ fn add_watermark_in_place(doc: &mut Document, pages: &[usize], wm: &Watermark, r
     if text.is_empty() && wm.source.is_none() {
         return Err(EditError::Invalid("type the watermark text first".into()));
     }
-    if let Some(c) = wm.first_undrawable() {
-        return Err(undrawable(c));
-    }
+    let face = wm.thai_face().map_err(undrawable)?;
     if !(wm.opacity.is_finite()
         && wm.rotation.is_finite()
         && wm.font_size.is_finite()
@@ -171,7 +189,12 @@ fn add_watermark_in_place(doc: &mut Document, pages: &[usize], wm: &Watermark, r
     }
     let opacity = wm.opacity.clamp(0.0, 1.0);
     let lines: Vec<&str> = text.lines().collect();
+    let mut thai = match (face, pages.first().and_then(|&i| page_list(doc).get(i).cloned())) {
+        (Some(face), Some(first)) => Some(MarkFace::new(doc, &first, face, lines.iter().copied())?),
+        _ => None,
+    };
     for &i in pages {
+        let thai_resource = thai.as_ref().map(|t| t.resource(doc, i)).transpose()?;
         let page = page_list(doc)[i].clone();
         let (w, h) = page.display_size(doc);
         if let Some(src) = &wm.source {
@@ -185,7 +208,7 @@ fn add_watermark_in_place(doc: &mut Document, pages: &[usize], wm: &Watermark, r
             place(doc, page, MarkKind::Watermark, content.into_bytes(), wm.behind)?;
             continue;
         }
-        let widest = lines.iter().map(|l| helvetica_width(l, 1.0)).fold(0.0, f64::max).max(0.01);
+        let widest = lines.iter().map(|l| marks_thai::width(face, l, 1.0, helvetica_width)).fold(0.0, f64::max).max(0.01);
         let size = if wm.font_size > 0.0 { wm.font_size } else { ((w * w + h * h).sqrt() * 0.5 / widest).clamp(6.0, 300.0) };
         let (s, c) = wm.rotation.to_radians().sin_cos();
         let (cx, cy) = (w / 2.0 + wm.offset[0], h / 2.0 + wm.offset[1]);
@@ -208,8 +231,12 @@ fn add_watermark_in_place(doc: &mut Document, pages: &[usize], wm: &Watermark, r
         let line_h = size * 1.15;
         let total = line_h * (lines.len() as f64 - 1.0);
         for (li, line) in lines.iter().enumerate() {
-            let tw = helvetica_width(line, size);
-            content.extend(text_op(-tw / 2.0, total / 2.0 - li as f64 * line_h - size * 0.35, line));
+            let tw = marks_thai::width(face, line, size, helvetica_width);
+            let (x, y) = (-tw / 2.0, total / 2.0 - li as f64 * line_h - size * 0.35);
+            match (&mut thai, &thai_resource) {
+                (Some(thai), Some(name)) if marks_thai::draws(line) => thai.show(&mut content, line, [x, y], size, name, "PCHelv")?,
+                _ => content.extend(text_op(x, y, line)),
+            }
         }
         content.extend_from_slice(b"ET\n");
         content.extend_from_slice(END.as_bytes());
