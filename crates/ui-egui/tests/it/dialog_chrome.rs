@@ -223,7 +223,7 @@ fn dialog_buttons_follow_the_content_after_a_taller_tab() {
     h.run_steps(4);
     // The card shrinks back to the shorter tab: Close sits under the last row, not halfway
     // down the room the taller tab left behind.
-    let last = h.get_by_label("PDF producer").rect();
+    let last = h.get_by_label("Modified").rect();
     let close = h.get_by_role_and_label(Role::Button, "Close").rect();
     assert!(close.top() - last.bottom() <= 40.0, "Close {close:?} under the last row {last:?}");
     let card = card(&h, "dialog");

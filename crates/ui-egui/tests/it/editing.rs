@@ -1723,7 +1723,8 @@ fn a_files_number_on_its_grid_card_moves_it_to_any_place() {
 
 #[test]
 fn a_combined_file_is_saved_in_the_folder_of_the_files_it_was_made_from() {
-    let dir = std::env::temp_dir().join(format!("pdfcraft-combine-folder-{}", std::process::id()));
+    // A folder of its own: the folder test beside it, run at the same time, empties its own.
+    let dir = std::env::temp_dir().join(format!("pdfcraft-combine-save-folder-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let paths: Vec<String> = ["a.pdf", "b.pdf"]
         .iter()
@@ -2816,7 +2817,9 @@ fn password_prompt_opens_and_security_tab_reports_the_details() {
     support::wait_until(&mut h, "unlocked document", |app| app.views.len() == 1);
     assert_eq!(h.state().views.len(), 1);
     h.state_mut().set_option("dialog", "properties").unwrap();
-    h.run_steps(2);
+    // The card takes a few frames to settle to the Description tab's height (it grew with the
+    // Created and Modified rows): click the tab once it stays put.
+    h.run_steps(4);
     h.get_by_label("Security").click();
     h.run_steps(3);
     h.get_by_label("AES, 256-bit");
@@ -2873,7 +2876,9 @@ fn the_security_notice_unlocks_with_the_permissions_password() {
     assert!(h.state().unlock_prompt.is_none());
     assert!(h.query_by_label_contains("This document is secured").is_none(), "the restrictions are lifted");
     h.state_mut().set_option("dialog", "properties").unwrap();
-    h.run_steps(2);
+    // The card takes a few frames to settle to the Description tab's height (it grew with the
+    // Created and Modified rows): click the tab once it stays put.
+    h.run_steps(4);
     h.get_by_label("Security").click();
     h.run_steps(3);
     h.get_by_label("Owner password (no restrictions apply)");
@@ -2908,7 +2913,9 @@ fn the_security_notice_can_be_turned_off_for_good() {
     let id = h.state().active_ids().unwrap().1;
     assert!(h.state().session.get(id).unwrap().security_summary().is_some_and(|s| !s.owner), "still restricted");
     h.state_mut().set_option("dialog", "properties").unwrap();
-    h.run_steps(2);
+    // The card takes a few frames to settle to the Description tab's height (it grew with the
+    // Created and Modified rows): click the tab once it stays put.
+    h.run_steps(4);
     h.get_by_label("Security").click();
     h.run_steps(3);
     h.get_by_label("Password security");
