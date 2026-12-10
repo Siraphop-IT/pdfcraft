@@ -289,40 +289,53 @@ mod tests {
         output.textures_delta.clear();
     }
 
+    /// Run one frame, latched (middle-click auto-scroll) or not; `check` sees the delta inside it.
+    fn frame(ctx: &Context, scroll: &mut AutoScroll, events: Vec<Event>, focused: bool, latched: bool, check: impl Fn(&AutoScroll, Vec2)) {
+        let mut output = ctx.run_ui(
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))), events, focused, ..Default::default() },
+            |ui| {
+                let delta = scroll.update_for_platform(ui, ui.max_rect(), false, latched);
+                check(scroll, delta);
+            },
+        );
+        // This input-only test has no renderer to apply the generated font texture.
+        output.textures_delta.clear();
+    }
+
     #[test]
     fn holding_middle_button_to_auto_scroll_turns_off_on_release() {
         let ctx = Context::default();
         let mut scroll = AutoScroll::default();
         let p = egui::pos2(100.0, 100.0);
         let far = p + vec2(0.0, 60.0);
-        frame(&ctx, &mut scroll, vec![], true, (true, false), |_, _| {});
-        frame(&ctx, &mut scroll, vec![Event::PointerMoved(p), middle(p, true)], true, (true, false), |s, d| {
+        frame(&ctx, &mut scroll, vec![], true, true, |_, _| {});
+        frame(&ctx, &mut scroll, vec![Event::PointerMoved(p), middle(p, true)], true, true, |s, d| {
             assert!(s.active() && s.blocks_input());
             assert_eq!(d, Vec2::ZERO);
         });
         for _ in 0..2 {
-            frame(&ctx, &mut scroll, vec![Event::PointerMoved(far)], true, (true, false), |s, d| {
+            frame(&ctx, &mut scroll, vec![Event::PointerMoved(far)], true, true, |s, d| {
                 assert!(s.active() && s.blocks_input());
                 assert!(d.y < 0.0, "holding and moving past the dead zone scrolls: {d:?}");
             });
         }
         // Primary case: releasing while still past the dead zone stops auto-scroll immediately.
-        frame(&ctx, &mut scroll, vec![middle(far, false)], true, (true, false), |s, d| {
+        frame(&ctx, &mut scroll, vec![middle(far, false)], true, true, |s, d| {
             assert!(!s.active(), "releasing at +60pt after holding must turn auto-scroll off");
             assert!(s.blocks_input(), "the release frame itself still blocks page tools");
             assert_eq!(d, Vec2::ZERO);
         });
-        frame(&ctx, &mut scroll, vec![Event::PointerMoved(far)], true, (true, false), |s, d| {
+        frame(&ctx, &mut scroll, vec![Event::PointerMoved(far)], true, true, |s, d| {
             assert!(!s.active() && !s.blocks_input());
             assert_eq!(d, Vec2::ZERO);
         });
 
         // Returning inside the dead zone before releasing still counts as a held scroll gesture.
-        frame(&ctx, &mut scroll, vec![Event::PointerMoved(p), middle(p, true)], true, (true, false), |s, _| assert!(s.active()));
+        frame(&ctx, &mut scroll, vec![Event::PointerMoved(p), middle(p, true)], true, true, |s, _| assert!(s.active()));
         for _ in 0..2 {
-            frame(&ctx, &mut scroll, vec![Event::PointerMoved(far)], true, (true, false), |s, d| assert!(s.active() && d.y < 0.0));
+            frame(&ctx, &mut scroll, vec![Event::PointerMoved(far)], true, true, |s, d| assert!(s.active() && d.y < 0.0));
         }
-        frame(&ctx, &mut scroll, vec![Event::PointerMoved(p + vec2(0.0, 5.0)), middle(p + vec2(0.0, 5.0), false)], true, (true, false), |s, d| {
+        frame(&ctx, &mut scroll, vec![Event::PointerMoved(p + vec2(0.0, 5.0)), middle(p + vec2(0.0, 5.0), false)], true, true, |s, d| {
             assert!(!s.active(), "releasing after scrolling while held must turn auto-scroll off");
             assert!(s.blocks_input());
             assert_eq!(d, Vec2::ZERO);
@@ -335,28 +348,21 @@ mod tests {
         let mut scroll = AutoScroll::default();
         let p = egui::pos2(100.0, 100.0);
         let far = p + vec2(0.0, 60.0);
-        frame(&ctx, &mut scroll, vec![], true, (true, false), |_, _| {});
-        frame(&ctx, &mut scroll, vec![Event::PointerMoved(p), middle(p, true)], true, (true, false), |s, _| assert!(s.active()));
-        frame(
-            &ctx,
-            &mut scroll,
-            vec![Event::PointerMoved(p + vec2(0.0, DEAD_ZONE)), middle(p + vec2(0.0, DEAD_ZONE), false)],
-            true,
-            (true, false),
-            |s, d| {
-                assert!(s.active(), "releasing within the dead zone keeps auto-scroll latched");
-                assert_eq!(d, Vec2::ZERO);
-            },
-        );
-        frame(&ctx, &mut scroll, vec![Event::PointerMoved(far)], true, (true, false), |s, d| {
+        frame(&ctx, &mut scroll, vec![], true, true, |_, _| {});
+        frame(&ctx, &mut scroll, vec![Event::PointerMoved(p), middle(p, true)], true, true, |s, _| assert!(s.active()));
+        frame(&ctx, &mut scroll, vec![Event::PointerMoved(p + vec2(0.0, DEAD_ZONE)), middle(p + vec2(0.0, DEAD_ZONE), false)], true, true, |s, d| {
+            assert!(s.active(), "releasing within the dead zone keeps auto-scroll latched");
+            assert_eq!(d, Vec2::ZERO);
+        });
+        frame(&ctx, &mut scroll, vec![Event::PointerMoved(far)], true, true, |s, d| {
             assert!(s.active());
             assert!(d.y < 0.0);
         });
         scroll.cancel();
 
         // Pointer movement after middle-button release in the same frame does not count as held movement.
-        frame(&ctx, &mut scroll, vec![Event::PointerMoved(p), middle(p, true)], true, (true, false), |s, _| assert!(s.active()));
-        frame(&ctx, &mut scroll, vec![middle(p, false), Event::PointerMoved(far)], true, (true, false), |s, d| {
+        frame(&ctx, &mut scroll, vec![Event::PointerMoved(p), middle(p, true)], true, true, |s, _| assert!(s.active()));
+        frame(&ctx, &mut scroll, vec![middle(p, false), Event::PointerMoved(far)], true, true, |s, d| {
             assert!(s.active(), "movement after release in the same frame keeps auto-scroll latched");
             assert!(d.y < 0.0);
         });
@@ -365,22 +371,15 @@ mod tests {
         // A press, move, and release arriving in a single frame is a click at the initial press position,
         // and stays latched across subsequent frames when egui delivers its deferred button_released state
         // or runs multiple layout passes within the activation frame.
-        frame(
-            &ctx,
-            &mut scroll,
-            vec![Event::PointerMoved(p), middle(p, true), Event::PointerMoved(far), middle(far, false)],
-            true,
-            (true, false),
-            |s, d| {
-                assert!(s.active(), "single-frame click and move latches auto-scroll");
-                assert!(d.y < 0.0);
-            },
-        );
-        frame(&ctx, &mut scroll, vec![], true, (true, false), |s, d| {
+        frame(&ctx, &mut scroll, vec![Event::PointerMoved(p), middle(p, true), Event::PointerMoved(far), middle(far, false)], true, true, |s, d| {
+            assert!(s.active(), "single-frame click and move latches auto-scroll");
+            assert!(d.y < 0.0);
+        });
+        frame(&ctx, &mut scroll, vec![], true, true, |s, d| {
             assert!(s.active(), "deferred button_released in the next frame must keep auto-scroll latched");
             assert!(d.y < 0.0);
         });
-        frame(&ctx, &mut scroll, vec![], true, (true, false), |s, d| {
+        frame(&ctx, &mut scroll, vec![], true, true, |s, d| {
             assert!(s.active(), "subsequent frames after deferred release must keep auto-scroll latched");
             assert!(d.y < 0.0);
         });

@@ -644,9 +644,6 @@ mod tests {
     /// rather than by a guess at which locale is the worst one.
     #[test]
     fn the_reset_button_never_covers_the_title_in_any_language() {
-        if !crate::i18n::needs_catalogs() {
-            return;
-        }
         for lang in Lang::all() {
             let (title, reset) = header_at(lang.code(), PANEL_ROW);
             assert!(
@@ -663,9 +660,6 @@ mod tests {
     /// are the catalogs that get there first, at the row's own width.
     #[test]
     fn a_row_without_room_for_a_title_leaves_it_out() {
-        if !crate::i18n::needs_catalogs() {
-            return;
-        }
         for width in [449.0, 440.0, 400.0, 300.0] {
             for lang in ["bg", "uk", "es", "it", "en"] {
                 let (title, reset) = header_at(lang, width);
@@ -695,9 +689,6 @@ mod tests {
     /// `Label` does that by itself when it elides), and a title that fits whole shows none.
     #[test]
     fn the_truncated_title_is_reachable_through_a_tooltip() {
-        if !crate::i18n::needs_catalogs() {
-            return;
-        }
         let (whole, _, _) = header_frame("it", 620.0, false);
         let whole = whole.expect("a wide row keeps the title");
         let (cut, _, tooltip) = header_frame("it", PANEL_ROW, true);
