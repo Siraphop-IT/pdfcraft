@@ -43,8 +43,15 @@ pub(super) fn render<'a>(
     if (wide as u64).checked_mul(u64::from(h))? > MAX_PIXELS as u64 {
         return None;
     }
-    let full_rs =
-        RenderSettings { x_scale: rs.x_scale * 3.0, width: Some(wide_u16), height: Some(h), x_offset: rs.x_offset * 3.0 - MARGIN as f32, ..*rs };
+    // Three columns make a pixel, so line widths and stroke adjustment still count pixels.
+    let full_rs = RenderSettings {
+        x_scale: rs.x_scale * 3.0,
+        width: Some(wide_u16),
+        height: Some(h),
+        x_offset: rs.x_offset * 3.0 - MARGIN as f32,
+        columns_per_pixel: 3,
+        ..*rs
+    };
     if render_size(page, &full_rs) != (wide_u16, h) {
         return None;
     }

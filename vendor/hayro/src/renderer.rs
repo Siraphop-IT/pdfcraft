@@ -495,6 +495,11 @@ pub(crate) struct Renderer {
     pub(crate) hinting: GlyphHinting,
     /// PdfCraft patch (29): only glyphs are drawn, in opaque black (`RenderSettings::text_only`).
     pub(crate) text_only: bool,
+    /// PdfCraft patch (30): strokes are fitted to the pixel grid
+    /// (`RenderSettings::adjust_strokes`).
+    pub(crate) adjust_strokes: bool,
+    /// PdfCraft patch (30): device columns per pixel (`RenderSettings::columns_per_pixel`).
+    pub(crate) pixel_columns: f64,
     pub(crate) cur_mask: Option<Mask>,
     pub(crate) in_type3_glyph: bool,
     pub(crate) scaler: Scaler,
@@ -663,6 +668,8 @@ impl Renderer {
             outline_cache: cache.outline_cache.clone(),
             hinting: GlyphHinting::new(hint_text, cache.hinted_outline_cache.clone()),
             text_only,
+            adjust_strokes: false,
+            pixel_columns: 1.0,
             cur_mask: None,
             in_type3_glyph: false,
             scaler: Scaler::new(ResamplingFunction::CatmullRom),
@@ -673,26 +680,34 @@ impl Renderer {
     }
 
     /// PdfCraft patch: returns the stroke's reach for [`may_paint_canvas`].
+    ///
+    /// PdfCraft patch (30): `adjusted_width`, the width [`adjust_stroke`] gave the path, replaces
+    /// the stroke's own.
     fn set_stroke_properties(
         &mut self,
         stroke_props: &StrokeProps,
         is_text: bool,
         path: &BezPath,
+        adjusted_width: Option<f32>,
     ) -> f64 {
         let threshold = if is_text { 0.25 } else { 1.0 };
 
         // Best-effort attempt to ensure a line width of at least 1.0, as required by the PDF
         // specification. If we are stroking text, we reduce the threshold as it will otherwise
         // lead to very bold-looking text at low resolutions.
-        let min_factor = max_factor(self.ctx.transform());
+        // PdfCraft patch (30): in pixels, not device columns (`RenderSettings::columns_per_pixel`).
+        let pixel_factor = max_factor(&self.pixel_transform());
         let mut line_width = stroke_props.line_width.max(0.01);
-        let transformed_width = line_width * min_factor;
+        let transformed_width = line_width * pixel_factor;
 
         // Only enforce line width if not inside of pattern or type 3 glyph.
-        if transformed_width < threshold && !self.inside_pattern && !self.in_type3_glyph {
+        if let Some(width) = adjusted_width {
+            line_width = width;
+        } else if transformed_width < threshold && !self.inside_pattern && !self.in_type3_glyph {
             line_width /= transformed_width;
             line_width *= threshold;
         }
+        let min_factor = max_factor(self.ctx.transform());
 
         // PdfCraft patch: a stroke far wider than the canvas looks the same as one a few canvases
         // wide, but its geometry grows with the width: a fuzzed `/LW 9223372036854775807`
@@ -720,6 +735,34 @@ impl Renderer {
         let reach = stroke_reach(&stroke);
         self.ctx.set_stroke(stroke);
         reach
+    }
+
+    /// PdfCraft patch (30): the current transform, from user space to whole pixels rather than
+    /// device columns (`RenderSettings::columns_per_pixel`).
+    fn pixel_transform(&self) -> Affine {
+        Affine::scale_non_uniform(1.0 / self.pixel_columns, 1.0) * *self.ctx.transform()
+    }
+
+    /// PdfCraft patch (30): the path to stroke instead of `path` and its line width, when the
+    /// stroke is fitted to the pixel grid (see `RenderSettings::adjust_strokes`).
+    fn adjusted_stroke(
+        &self,
+        path: &BezPath,
+        stroke_props: &StrokeProps,
+        is_text: bool,
+    ) -> Option<(BezPath, f32)> {
+        if !self.adjust_strokes || is_text || self.inside_pattern || self.in_type3_glyph {
+            return None;
+        }
+        let to_pixels = self.pixel_transform();
+        let factor = f64::from(max_factor(&to_pixels));
+        if !factor.is_finite() || factor <= 0.0 {
+            return None;
+        }
+        // A zero width is the thinnest line the device can draw (§8.4.3.2): one pixel.
+        let width = f64::from(stroke_props.line_width.max(0.0)) * factor;
+        let (path, pixels) = adjust_stroke(path, to_pixels, width)?;
+        Some((path, (pixels / factor) as f32))
     }
 
     fn draw_image_with_alpha_mask(&mut self, image_data: ImageData, mut alpha_data: LumaData) {
@@ -771,6 +814,8 @@ impl Renderer {
                 outline_cache: self.outline_cache.clone(),
                 hinting: self.hinting.clone(),
                 text_only: self.text_only,
+                adjust_strokes: self.adjust_strokes,
+                pixel_columns: self.pixel_columns,
                 cur_mask: None,
                 in_type3_glyph: false,
                 scaler: self.scaler,
@@ -1263,6 +1308,8 @@ impl Renderer {
             outline_cache: self.outline_cache.clone(),
                 hinting: self.hinting.clone(),
                 text_only: self.text_only,
+                adjust_strokes: self.adjust_strokes,
+                pixel_columns: self.pixel_columns,
             cur_mask: None,
             in_type3_glyph: false,
             scaler: Scaler::new(ResamplingFunction::CatmullRom),
@@ -1543,6 +1590,8 @@ impl Renderer {
                                 outline_cache: self.outline_cache.clone(),
                 hinting: self.hinting.clone(),
                 text_only: self.text_only,
+                adjust_strokes: self.adjust_strokes,
+                pixel_columns: self.pixel_columns,
                                 in_type3_glyph: false,
                                 scaler: self.scaler,
                                 preview: self.preview,
@@ -1609,6 +1658,8 @@ impl Renderer {
                             outline_cache: self.outline_cache.clone(),
                 hinting: self.hinting.clone(),
                 text_only: self.text_only,
+                adjust_strokes: self.adjust_strokes,
+                pixel_columns: self.pixel_columns,
                             in_type3_glyph: false,
                             scaler: self.scaler,
                             preview: self.preview,
@@ -1668,7 +1719,13 @@ impl Renderer {
         is_text: bool,
     ) {
         self.ctx.set_transform(transform);
-        let reach = self.set_stroke_properties(stroke_props, is_text, path);
+        // PdfCraft patch (30): see `RenderSettings::adjust_strokes`.
+        let adjusted = self.adjusted_stroke(path, stroke_props, is_text);
+        let (path, width) = match &adjusted {
+            Some((path, width)) => (path, Some(*width)),
+            None => (path, None),
+        };
+        let reach = self.set_stroke_properties(stroke_props, is_text, path, width);
         // PdfCraft patch: see `may_paint_canvas`.
         if !may_paint_canvas(path, transform, reach, self.ctx.width(), self.ctx.height()) {
             return;
@@ -1982,6 +2039,8 @@ impl<'a> Device<'a> for Renderer {
                                         outline_cache: self.outline_cache.clone(),
                 hinting: self.hinting.clone(),
                 text_only: self.text_only,
+                adjust_strokes: self.adjust_strokes,
+                pixel_columns: self.pixel_columns,
                                         cur_mask: None,
                                         in_type3_glyph: false,
                                         scaler: self.scaler,
@@ -2510,6 +2569,8 @@ fn draw_soft_mask(mask: &SoftMask<'_>, settings: RenderSettings, width: u16, hei
         outline_cache: Rc::new(std::cell::RefCell::new(HashMap::new())),
         hinting: GlyphHinting::off(),
         text_only: false,
+        adjust_strokes: false,
+        pixel_columns: 1.0,
         in_type3_glyph: false,
         scaler: Scaler::new(ResamplingFunction::CatmullRom),
         preview,
@@ -2562,6 +2623,87 @@ fn draw_soft_mask(mask: &SoftMask<'_>, settings: RenderSettings, width: u16, hei
     }
 
     rendered_mask
+}
+
+/// PdfCraft patch (30): the widest stroke, in pixels, that [`adjust_stroke`] fits to the grid.
+/// Wider lines hardly look soft at their edges, and rounding their width would show.
+const MAX_ADJUSTED_STROKE: f64 = 4.5;
+
+/// PdfCraft patch (30): stroke adjustment (ISO 32000-2 §10.7.5). `path`, in a space that
+/// `to_pixels` maps to whole pixels, is stroked `width` pixels wide. When it is made only of
+/// horizontal and vertical lines and is at most [`MAX_ADJUSTED_STROKE`] wide, it returns the
+/// path with every line moved by at most half a pixel and the whole number of pixels to
+/// stroke it with, at least one: a stroke one pixel wide then lies on one row or column of
+/// pixels instead of half on two. Only the coordinate across a line moves, so lines keep their
+/// lengths and dashes their places. `None` leaves the stroke as it is: curves, slanted lines,
+/// wider strokes and transforms that can't be undone.
+pub(crate) fn adjust_stroke(path: &BezPath, to_pixels: Affine, width: f64) -> Option<(BezPath, f64)> {
+    use kurbo::PathEl;
+
+    const FLAT: f64 = 1e-3;
+    if !width.is_finite() || width > MAX_ADJUSTED_STROKE || !to_pixels.is_finite() {
+        return None;
+    }
+    let from_pixels = to_pixels.inverse();
+    if to_pixels.determinant().abs() < 1e-12 || !from_pixels.is_finite() {
+        return None;
+    }
+    let pixels = width.round().max(1.0);
+    // An odd width is centred on a pixel's middle, an even one on the line between two.
+    let offset = if pixels % 2.0 == 1.0 { 0.5 } else { 0.0 };
+    let snap = |c: f64| (c - offset).round() + offset;
+
+    // Each point, in pixels, and whether its x (a vertical line) and y (a horizontal one) snap.
+    let mut points: Vec<(Point, bool, bool)> = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut last: Option<usize> = None;
+    let join = |points: &mut Vec<(Point, bool, bool)>, a: usize, b: usize| -> Option<()> {
+        let (pa, pb) = (points.get(a)?.0, points.get(b)?.0);
+        let (dx, dy) = ((pb.x - pa.x).abs(), (pb.y - pa.y).abs());
+        let (vertical, horizontal) = (dx < FLAT, dy < FLAT);
+        if !vertical && !horizontal {
+            return None;
+        }
+        for i in [a, b] {
+            let p = points.get_mut(i)?;
+            p.1 |= vertical && !horizontal;
+            p.2 |= horizontal && !vertical;
+        }
+        Some(())
+    };
+    for el in path.elements() {
+        match *el {
+            PathEl::MoveTo(p) => {
+                points.push((to_pixels * p, false, false));
+                start = Some(points.len() - 1);
+                last = start;
+            }
+            PathEl::LineTo(p) => {
+                points.push((to_pixels * p, false, false));
+                let here = points.len() - 1;
+                join(&mut points, last?, here)?;
+                last = Some(here);
+            }
+            PathEl::ClosePath => {
+                join(&mut points, last?, start?)?;
+                last = start;
+            }
+            PathEl::QuadTo(..) | PathEl::CurveTo(..) => return None,
+        }
+    }
+    let mut snapped = points.into_iter().map(|(p, x, y)| {
+        from_pixels * Point::new(if x { snap(p.x) } else { p.x }, if y { snap(p.y) } else { p.y })
+    });
+    let mut out = BezPath::new();
+    for el in path.elements() {
+        match el {
+            PathEl::MoveTo(_) => out.move_to(snapped.next()?),
+            PathEl::LineTo(_) => out.line_to(snapped.next()?),
+            PathEl::ClosePath => out.close_path(),
+            PathEl::QuadTo(..) | PathEl::CurveTo(..) => return None,
+        }
+    }
+    Some((out, pixels))
 }
 
 pub(crate) fn max_factor(transform: &Affine) -> f32 {

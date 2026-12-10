@@ -176,6 +176,17 @@ pub struct RenderSettings {
     /// coverage mask of where text is, for a caller that treats text differently from line art
     /// (subpixel text in `pdfcraft-render`). Off renders as without the patch.
     pub text_only: bool,
+    /// PdfCraft patch (30): stroke adjustment (ISO 32000-2 §10.7.5), as PDF viewers draw thin
+    /// lines on screen: a stroke up to a few pixels wide made only of horizontal and vertical
+    /// segments is moved by under half a pixel and given a whole number of pixels of width, so
+    /// a hairline is one solid pixel instead of two grey ones. Text, patterns and Type 3
+    /// glyphs are left alone. Off renders as without the patch.
+    pub adjust_strokes: bool,
+    /// PdfCraft patch (30): how many device columns make one pixel; 3 for a render three
+    /// times as wide that is folded back into pixels later (subpixel text in
+    /// `pdfcraft-render`). Minimum stroke widths and stroke adjustment then count real pixels,
+    /// not columns. 0 and 1 both mean one column per pixel.
+    pub columns_per_pixel: u8,
 }
 
 impl Default for RenderSettings {
@@ -191,6 +202,8 @@ impl Default for RenderSettings {
             color_replacement: None,
             hint_text: false,
             text_only: false,
+            adjust_strokes: false,
+            columns_per_pixel: 1,
         }
     }
 }
@@ -276,6 +289,9 @@ pub fn render_into<'a>(
         render_settings.hint_text,
         render_settings.text_only,
     );
+    // PdfCraft patch (30): see `RenderSettings::adjust_strokes`.
+    device.adjust_strokes = render_settings.adjust_strokes;
+    device.pixel_columns = f64::from(render_settings.columns_per_pixel.max(1));
 
     // PdfCraft patch (18): the page renders as one transparency group (the page group). Its
     // objects composite with an initially transparent backdrop, and the group is then put on

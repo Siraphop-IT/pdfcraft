@@ -88,16 +88,23 @@ pub struct RenderConfig {
     /// `hayro_syntax::MAX_PAGE_JBIG2_WORK`. Those past it aren't drawn, like an image that can't
     /// be decoded.
     pub jbig2_work: Option<u64>,
+    /// Horizontal and vertical lines a few pixels wide are fitted to whole pixels (stroke
+    /// adjustment, hayro's `RenderSettings::adjust_strokes`), as PDF viewers draw them: a
+    /// hairline is one solid row of pixels instead of two grey ones. On only for on-screen
+    /// rasters other than print previews, so exports, printing and OCR keep the lines where the
+    /// page puts them.
+    pub fit_lines: bool,
 }
 
 impl RenderConfig {
     /// This configuration for a raster that is only shown on screen (the viewer, Combine
-    /// thumbnails, figure previews): installed CJK faces may draw fonts the PDF doesn't embed.
+    /// thumbnails, figure previews): installed CJK faces may draw fonts the PDF doesn't embed,
+    /// and thin lines are fitted to whole pixels ([`RenderConfig::fit_lines`]).
     /// Never use it for anything that can be saved, printed, recognised or returned to an agent
     /// (AGENTS.md §1.2, §1.4).
     #[must_use]
     pub fn on_screen(self) -> Self {
-        Self { system_fonts: true, ..self }
+        Self { system_fonts: true, fit_lines: true, ..self }
     }
 
     /// Build interpreter settings with layer and comment preferences and a font resolver that
@@ -406,6 +413,8 @@ fn render_page<'a>(
         // Glyphs are fitted to the pixel grid at the size they are drawn, as text is on screen,
         // so small text is sharp instead of soft (#730). Tiles start on whole pixels, so a glyph
         // across two tiles is fitted alike in both.
+        // A print preview shows what printing draws, so its lines stay where the page puts them.
+        let adjust_strokes = config.fit_lines && req.tag & PRINT_TAG == 0;
         let rs = match req.tile {
             // Tiles are bounded by construction, so the page itself may be arbitrarily large.
             Some(t) => {
@@ -422,6 +431,8 @@ fn render_page<'a>(
                     color_replacement,
                     hint_text: true,
                     text_only: false,
+                    adjust_strokes,
+                    columns_per_pixel: 1,
                 }
             }
             None => {
@@ -444,6 +455,7 @@ fn render_page<'a>(
                     bg_color,
                     color_replacement,
                     hint_text: true,
+                    adjust_strokes,
                     ..Default::default()
                 }
             }

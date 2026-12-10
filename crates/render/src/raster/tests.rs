@@ -9250,4 +9250,5 @@ mod hinted_text;
 
 /// Subpixel text on screen.
 mod subpixel_text;
-
+/// Thin lines fitted to the pixel grid.
+mod thin_lines;
