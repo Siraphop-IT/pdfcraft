@@ -2037,3 +2037,19 @@ fn image_handles_account_for_document_and_view_rotation() {
         }
     }
 }
+
+/// A tag's flag bits (subpixel text on an upright view) are not part of its scale: a backdrop
+/// or an earlier zoom's tiles read their scale back from the tag.
+#[test]
+fn a_tags_scale_ignores_its_subpixel_bit() {
+    let tag = cache::scale_tag(1.5) | pdfcraft_render::SUBPIXEL_TAG;
+    assert_eq!(cache::tag_scale(tag), 1.5);
+}
+
+/// Only upright views ask for subpixel text: a turned view turns the raster and its stripes.
+#[test]
+fn only_upright_views_ask_for_subpixel_text() {
+    for (rotation, subpixel) in [(0, true), (90, false), (180, false), (270, false), (360, true)] {
+        assert_eq!(raster_tag(1.5, rotation) & pdfcraft_render::SUBPIXEL_TAG != 0, subpixel, "{rotation}°");
+    }
+}

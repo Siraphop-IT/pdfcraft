@@ -685,10 +685,14 @@ pub(super) fn scale_tag(scale: f32) -> u64 {
     (f64::from(scale) * 65536.0).round() as u64
 }
 
-/// The scale of a raster tagged by [`scale_tag`].
+/// The scale of a raster tagged by [`scale_tag`], whatever flag bits (from bit 58 up, such as
+/// `SUBPIXEL_TAG` and the bits above) the tag also carries.
 pub(super) fn tag_scale(tag: u64) -> f32 {
-    (tag as f64 / 65536.0) as f32
+    ((tag & SCALE_BITS) as f64 / 65536.0) as f32
 }
+
+/// The bits of a tag that hold the scale ([`scale_tag`]); the flag bits are above them.
+const SCALE_BITS: u64 = (1 << 58) - 1;
 
 /// Device-pixel side of a page tile at `scale` for a page `page_max_px` device pixels on
 /// its long side. Each tile costs a full page interpret, so tiles grow with the zoom and

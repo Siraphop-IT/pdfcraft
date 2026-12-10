@@ -171,6 +171,11 @@ pub struct RenderSettings {
     /// TrueType program is hinted; where glyphs sit along the line is unchanged. Off renders as
     /// without the patch.
     pub hint_text: bool,
+    /// PdfCraft patch (29): draw only the page's text, every glyph filled or stroked in opaque
+    /// black, and nothing else (no paths, rectangles, images or shadings). The result is a
+    /// coverage mask of where text is, for a caller that treats text differently from line art
+    /// (subpixel text in `pdfcraft-render`). Off renders as without the patch.
+    pub text_only: bool,
 }
 
 impl Default for RenderSettings {
@@ -185,6 +190,7 @@ impl Default for RenderSettings {
             y_offset: 0.0,
             color_replacement: None,
             hint_text: false,
+            text_only: false,
         }
     }
 }
@@ -268,6 +274,7 @@ pub fn render_into<'a>(
         render_settings.color_replacement,
         interpreter_settings.preview,
         render_settings.hint_text,
+        render_settings.text_only,
     );
 
     // PdfCraft patch (18): the page renders as one transparency group (the page group). Its

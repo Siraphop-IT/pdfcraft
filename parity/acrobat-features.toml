@@ -735,7 +735,7 @@ status = "partial"
 commands = []
 tools = ["page_render"]
 evidence = ["crates/render/src/raster/tests.rs::renders_a_blue_rectangle", "crates/automation/tests/it/automation.rs::open_inspect_render_and_find", "crates/render/src/raster/tests.rs::user_unit_scales_the_page_and_everything_on_it", "crates/render/src/raster/tests/hinted_text.rs::an_embedded_cid_truetype_font_ends_its_stems_on_whole_rows"]
-notes = "hayro bootstrap renderer; own DisplayList devices in M2.6. Pages with /UserUnit are shown at their size in points, as Acrobat reads the value. Small text in embedded TrueType fonts is fitted to the pixel grid vertically (#730); CFF, Type 1 and the standard-font stand-ins are still unhinted, and there is no stem darkening or subpixel smoothing, so small text is still lighter than in Acrobat or Chrome"
+notes = "hayro bootstrap renderer; own DisplayList devices in M2.6. Pages with /UserUnit are shown at their size in points, as Acrobat reads the value. Small text in embedded TrueType fonts is fitted to the pixel grid vertically (#730); On screen, an upright page's text is drawn with subpixel (ClearType-style) anti-aliasing as Chrome's PDF viewer draws it, while lines and images keep grey edges; it assumes an RGB-striped LCD, and a page with text costs about 2.8 times as long to render. CFF, Type 1 and the standard-font stand-ins are still unhinted"
 
 [[feature]]
 id = "view.render-shadings-patterns"

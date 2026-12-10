@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Vec2, pos2, vec2};
 use pdfcraft_engine::{DocId, Edit};
-use pdfcraft_render::{DestView, DocInfo, LayerOp, LinkTarget, PRINT_TAG, PageText, RenderPool, RenderRequest, RequestKind, Tile, device_pixels};
+use pdfcraft_render::{
+    DestView, DocInfo, LayerOp, LinkTarget, PRINT_TAG, PageText, RenderPool, RenderRequest, RequestKind, SUBPIXEL_TAG, Tile, device_pixels,
+};
 
 use crate::page_cursor::{Layer, Subject};
 use crate::page_pointer::PagePointer;
@@ -3466,6 +3468,14 @@ fn refine_goto_point(mut scroll: egui::ScrollArea, view: &mut DocView, geometry:
     scroll
 }
 
+/// The tag of the page rasters drawn at `scale` in a view turned by `rotation` degrees. Upright
+/// pages are drawn pixel for pixel, so their text can use the LCD's stripes, as Chrome's PDF
+/// viewer and Windows draw text ([`SUBPIXEL_TAG`]); a turned view turns the raster, and with it
+/// the stripes its colour fringes were meant for.
+fn raster_tag(scale: f32, rotation: u16) -> u64 {
+    scale_tag(scale) | if rotation.is_multiple_of(360) { SUBPIXEL_TAG } else { 0 }
+}
+
 /// Draws the document tab at `index`: its notice bars, then its pages (or the Organize grid) in a
 /// scroll area with this frame's zoom, scrolling, tool input, overlays and render requests.
 pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
@@ -3604,7 +3614,7 @@ pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
     );
     let ppp = ui.ctx().pixels_per_point();
     let scale = view.render_scale(ppp);
-    let tag = scale_tag(scale);
+    let tag = raster_tag(scale, view.rotation);
     // Hold sharp re-renders while the zoom is still moving: a new scale every frame would
     // cancel the in-flight full-page interpret and restart it, so on a heavy page (a CAD
     // plot with ~1000 images renders for seconds) the sharp raster never arrives and the

@@ -493,6 +493,8 @@ pub(crate) struct Renderer {
     /// PdfCraft patch (28): whether glyphs are fitted to the pixel grid, and the fitted
     /// outlines (see [`Renderer::hinted_glyph`]).
     pub(crate) hinting: GlyphHinting,
+    /// PdfCraft patch (29): only glyphs are drawn, in opaque black (`RenderSettings::text_only`).
+    pub(crate) text_only: bool,
     pub(crate) cur_mask: Option<Mask>,
     pub(crate) in_type3_glyph: bool,
     pub(crate) scaler: Scaler,
@@ -646,6 +648,7 @@ impl Renderer {
         color_replacement: Option<ColorReplacement>,
         preview: bool,
         hint_text: bool,
+        text_only: bool,
     ) -> Self {
         Self {
             ctx: RenderContext::new_with(width, height, settings),
@@ -659,6 +662,7 @@ impl Renderer {
             soft_mask_cache: HashMap::default(),
             outline_cache: cache.outline_cache.clone(),
             hinting: GlyphHinting::new(hint_text, cache.hinted_outline_cache.clone()),
+            text_only,
             cur_mask: None,
             in_type3_glyph: false,
             scaler: Scaler::new(ResamplingFunction::CatmullRom),
@@ -766,6 +770,7 @@ impl Renderer {
                 soft_mask_cache: HashMap::default(),
                 outline_cache: self.outline_cache.clone(),
                 hinting: self.hinting.clone(),
+                text_only: self.text_only,
                 cur_mask: None,
                 in_type3_glyph: false,
                 scaler: self.scaler,
@@ -1257,6 +1262,7 @@ impl Renderer {
             soft_mask_cache: HashMap::default(),
             outline_cache: self.outline_cache.clone(),
                 hinting: self.hinting.clone(),
+                text_only: self.text_only,
             cur_mask: None,
             in_type3_glyph: false,
             scaler: Scaler::new(ResamplingFunction::CatmullRom),
@@ -1536,6 +1542,7 @@ impl Renderer {
                                 soft_mask_cache: HashMap::default(),
                                 outline_cache: self.outline_cache.clone(),
                 hinting: self.hinting.clone(),
+                text_only: self.text_only,
                                 in_type3_glyph: false,
                                 scaler: self.scaler,
                                 preview: self.preview,
@@ -1601,6 +1608,7 @@ impl Renderer {
                             soft_mask_cache: HashMap::default(),
                             outline_cache: self.outline_cache.clone(),
                 hinting: self.hinting.clone(),
+                text_only: self.text_only,
                             in_type3_glyph: false,
                             scaler: self.scaler,
                             preview: self.preview,
@@ -1666,6 +1674,14 @@ impl Renderer {
             return;
         }
 
+        // PdfCraft patch (29): a text-only render strokes glyphs in opaque black.
+        if self.text_only {
+            if is_text {
+                self.ctx.set_paint(BLACK);
+                self.ctx.stroke_path(path);
+            }
+            return;
+        }
         // PdfCraft patch: apply the reading-colours mapping before painting.
         let paint = self.replaced(paint, is_text);
         let PaintSetup::Clip(clip_path) = self.set_paint(&paint, path, true) else { return };
@@ -1695,6 +1711,14 @@ impl Renderer {
             return;
         }
 
+        // PdfCraft patch (29): a text-only render fills glyphs in opaque black.
+        if self.text_only {
+            if is_text {
+                self.ctx.set_paint(BLACK);
+                self.ctx.fill_path(path);
+            }
+            return;
+        }
         // PdfCraft patch: apply the reading-colours mapping before painting.
         let paint = self.replaced(paint, is_text);
         let PaintSetup::Clip(clip_path) = self.set_paint(&paint, path, false) else { return };
@@ -1837,6 +1861,10 @@ impl Renderer {
 
 impl<'a> Device<'a> for Renderer {
     fn draw_image(&mut self, image: hayro_interpret::Image<'a, '_>, mut transform: Affine) {
+        // PdfCraft patch (29): a text-only render draws glyphs alone.
+        if self.text_only {
+            return;
+        }
         // PdfCraft patch (27): an image's pixels are converted to RGB before they reach the
         // device, so an ink pass has no tints for them; the group is drawn as before.
         if self.ink.pass.is_some() {
@@ -1953,6 +1981,7 @@ impl<'a> Device<'a> for Renderer {
                                         soft_mask_cache: HashMap::default(),
                                         outline_cache: self.outline_cache.clone(),
                 hinting: self.hinting.clone(),
+                text_only: self.text_only,
                                         cur_mask: None,
                                         in_type3_glyph: false,
                                         scaler: self.scaler,
@@ -2288,6 +2317,10 @@ impl<'a> Device<'a> for Renderer {
         paint: &Paint<'_>,
         draw_mode: &PathDrawMode,
     ) {
+        // PdfCraft patch (29): a text-only render draws glyphs alone.
+        if self.text_only {
+            return;
+        }
         match draw_mode {
             PathDrawMode::Fill(f) => {
                 Self::fill_path(self, path, transform, paint, *f, false);
@@ -2315,6 +2348,10 @@ impl<'a> Device<'a> for Renderer {
         paint: &Paint<'_>,
         draw_mode: &PathDrawMode,
     ) {
+        // PdfCraft patch (29): a text-only render draws glyphs alone.
+        if self.text_only {
+            return;
+        }
         let path = rect.to_path(0.1);
         match draw_mode {
             PathDrawMode::Fill(fill_rule) => {
@@ -2472,6 +2509,7 @@ fn draw_soft_mask(mask: &SoftMask<'_>, settings: RenderSettings, width: u16, hei
         soft_mask_cache: HashMap::default(),
         outline_cache: Rc::new(std::cell::RefCell::new(HashMap::new())),
         hinting: GlyphHinting::off(),
+        text_only: false,
         in_type3_glyph: false,
         scaler: Scaler::new(ResamplingFunction::CatmullRom),
         preview,

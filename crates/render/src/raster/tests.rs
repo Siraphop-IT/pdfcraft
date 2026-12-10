@@ -9247,3 +9247,7 @@ fn content_after_an_inline_image_holding_ei_is_still_read() {
 
 /// Small TrueType text fitted to the pixel grid (#730).
 mod hinted_text;
+
+/// Subpixel text on screen.
+mod subpixel_text;
+

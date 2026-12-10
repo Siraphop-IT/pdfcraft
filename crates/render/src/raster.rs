@@ -34,6 +34,7 @@ use hayro::{RenderCache, RenderSettings, render_into, render_size};
 use crate::{Pixels, ReadingColors};
 
 mod pool;
+mod subpixel;
 
 use pool::lock;
 #[cfg(test)]
@@ -219,6 +220,14 @@ pub struct RenderRequest {
 /// printout, and the print itself — imposed from the document — is never recoloured.
 /// Installed-font fallback is also disabled, matching the output's font policy.
 pub const PRINT_TAG: u64 = 1 << 60;
+
+/// The tag bit of a raster shown on screen, upright and pixel for pixel on an RGB-striped LCD,
+/// whose text is drawn with subpixel (ClearType-style) anti-aliasing, as Chrome's PDF viewer and
+/// Windows draw text (`raster::subpixel`). Lines and images keep grey anti-aliasing. Never set it
+/// for a raster that is saved, printed, recognised, turned or scaled on screen: its text has
+/// colour fringes meant for the stripes of the pixel it lands on. Print previews
+/// ([`PRINT_TAG`]), previews and transparent rasters ignore it.
+pub const SUBPIXEL_TAG: u64 = 1 << 58;
 
 /// The reading colours a request renders with: print previews ([`PRINT_TAG`]) ignore the
 /// document's setting and render with reading colours off.
@@ -412,6 +421,7 @@ fn render_page<'a>(
                     bg_color,
                     color_replacement,
                     hint_text: true,
+                    text_only: false,
                 }
             }
             None => {
@@ -447,6 +457,10 @@ fn render_page<'a>(
         // Previews render at low detail (tiny images are skipped); finals always draw all.
         let mut preview_settings = settings.clone();
         preview_settings.preview = req.preview;
+        let subpixel = req.tag & SUBPIXEL_TAG != 0 && req.tag & PRINT_TAG == 0 && !req.preview && !config.transparent;
+        if subpixel && let Some(lcd) = subpixel::render(page, cache, &preview_settings, &rs, (w, h)) {
+            return Ok((w.into(), h.into(), lcd, None));
+        }
         render_into(page, cache, &preview_settings, &rs, pixels.bytes_mut());
         Ok((w.into(), h.into(), pixels, None))
     }));
