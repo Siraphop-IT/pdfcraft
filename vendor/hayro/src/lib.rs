@@ -171,6 +171,11 @@ pub struct RenderSettings {
     /// TrueType program is hinted; where glyphs sit along the line is unchanged. Off renders as
     /// without the patch.
     pub hint_text: bool,
+    /// PdfCraft patch (29): thicken small opaque text by a fraction of a pixel, as screen text
+    /// engines darken stems, so thin strokes of 8 to 24 pixel-per-em text read black instead of
+    /// grey (see `renderer::darkening_width`). Meant for rasters only shown on screen: the glyphs
+    /// drawn are heavier than the font's. Off renders as without the patch.
+    pub darken_text: bool,
 }
 
 impl Default for RenderSettings {
@@ -185,6 +190,7 @@ impl Default for RenderSettings {
             y_offset: 0.0,
             color_replacement: None,
             hint_text: false,
+            darken_text: false,
         }
     }
 }
@@ -268,6 +274,7 @@ pub fn render_into<'a>(
         render_settings.color_replacement,
         interpreter_settings.preview,
         render_settings.hint_text,
+        render_settings.darken_text,
     );
 
     // PdfCraft patch (18): the page renders as one transparency group (the page group). Its

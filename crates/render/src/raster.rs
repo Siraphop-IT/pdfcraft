@@ -87,16 +87,22 @@ pub struct RenderConfig {
     /// `hayro_syntax::MAX_PAGE_JBIG2_WORK`. Those past it aren't drawn, like an image that can't
     /// be decoded.
     pub jbig2_work: Option<u64>,
+    /// Thicken small opaque text by a fraction of a pixel so thin strokes read black instead of
+    /// grey at 100 % on a 1× display, as screen text engines do (vendored hayro patch 29). On
+    /// only for on-screen rasters ([`Self::on_screen`]): exports, printing and OCR draw the
+    /// font's own weight.
+    pub darken_text: bool,
 }
 
 impl RenderConfig {
     /// This configuration for a raster that is only shown on screen (the viewer, Combine
-    /// thumbnails, figure previews): installed CJK faces may draw fonts the PDF doesn't embed.
+    /// thumbnails, figure previews): installed CJK faces may draw fonts the PDF doesn't embed,
+    /// and small text is thickened to read darker ([`Self::darken_text`]).
     /// Never use it for anything that can be saved, printed, recognised or returned to an agent
     /// (AGENTS.md §1.2, §1.4).
     #[must_use]
     pub fn on_screen(self) -> Self {
-        Self { system_fonts: true, ..self }
+        Self { system_fonts: true, darken_text: true, ..self }
     }
 
     /// Build interpreter settings with layer and comment preferences and a font resolver that
@@ -412,6 +418,7 @@ fn render_page<'a>(
                     bg_color,
                     color_replacement,
                     hint_text: true,
+                    darken_text: config.darken_text,
                 }
             }
             None => {
@@ -434,6 +441,7 @@ fn render_page<'a>(
                     bg_color,
                     color_replacement,
                     hint_text: true,
+                    darken_text: config.darken_text,
                     ..Default::default()
                 }
             }

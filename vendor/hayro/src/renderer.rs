@@ -511,6 +511,8 @@ pub(crate) struct Renderer {
 pub(crate) struct GlyphHinting {
     enabled: bool,
     outlines: crate::HintedOutlines,
+    /// PdfCraft patch (29): small opaque glyphs are thickened (`RenderSettings::darken_text`).
+    darken: bool,
 }
 
 impl GlyphHinting {
@@ -519,14 +521,45 @@ impl GlyphHinting {
     /// document is open, so past this many the cache starts again.
     const MAX_ENTRIES: usize = 50_000;
 
-    pub(crate) fn new(enabled: bool, outlines: crate::HintedOutlines) -> Self {
-        Self { enabled, outlines }
+    pub(crate) fn new(enabled: bool, outlines: crate::HintedOutlines, darken: bool) -> Self {
+        Self {
+            enabled,
+            outlines,
+            darken,
+        }
     }
 
-    /// No glyph is fitted: what a soft mask draws keeps the unhinted outlines.
+    /// No glyph is fitted or thickened: what a soft mask draws keeps the font's outlines, so
+    /// its luminance stays the document's.
     fn off() -> Self {
-        Self::new(false, Default::default())
+        Self::new(false, Default::default(), false)
     }
+}
+
+/// PdfCraft patch (29): the width, in device pixels, of the stroke that thickens a glyph drawn
+/// with `transform` (from its outline, in 1/1000 em, to device pixels), or `None` when it is
+/// drawn as it is.
+///
+/// At 8 to 12 pixels per em a stem of a light text face is half a pixel to a pixel wide, so it
+/// covers no pixel fully and the line reads grey; screen text engines darken such stems (macOS,
+/// FreeType's stem darkening). A stroke of 0.4 px along the outline adds 0.2 px to each side of
+/// a stem, tapering to 0.25 px at 24 pixels per em; larger text is left alone. The size is
+/// taken from the transform's area scale, so turned or stretched text is thickened by its size.
+pub(crate) fn darkening_width(transform: Affine) -> Option<f64> {
+    const FULL: f64 = 0.4;
+    const LEAST: f64 = 0.25;
+    const FULL_UP_TO: f64 = 12.0;
+    const UP_TO: f64 = 24.0;
+    let det = transform.determinant();
+    if !det.is_finite() || det == 0.0 {
+        return None;
+    }
+    let ppem = det.abs().sqrt() * 1000.0;
+    if !ppem.is_finite() || ppem < 4.0 || ppem > UP_TO {
+        return None;
+    }
+    let t = ((ppem - FULL_UP_TO) / (UP_TO - FULL_UP_TO)).clamp(0.0, 1.0);
+    Some(FULL + (LEAST - FULL) * t)
 }
 
 /// PdfCraft patch (28): how a glyph drawn with `transform` (from its outline, in units of
@@ -646,6 +679,7 @@ impl Renderer {
         color_replacement: Option<ColorReplacement>,
         preview: bool,
         hint_text: bool,
+        darken_text: bool,
     ) -> Self {
         Self {
             ctx: RenderContext::new_with(width, height, settings),
@@ -658,7 +692,11 @@ impl Renderer {
             inside_pattern: false,
             soft_mask_cache: HashMap::default(),
             outline_cache: cache.outline_cache.clone(),
-            hinting: GlyphHinting::new(hint_text, cache.hinted_outline_cache.clone()),
+            hinting: GlyphHinting::new(
+                hint_text,
+                cache.hinted_outline_cache.clone(),
+                darken_text,
+            ),
             cur_mask: None,
             in_type3_glyph: false,
             scaler: Scaler::new(ResamplingFunction::CatmullRom),
@@ -1733,6 +1771,23 @@ impl Renderer {
                     // PdfCraft patch: glyph outlines are text for the reading-colours mapping.
                     true,
                 );
+                // PdfCraft patch (29): small text thickened along the outline just filled.
+                // Only an opaque colour: drawn twice, a translucent paint would darken where
+                // the stroke overlaps the fill, and a pattern would be painted twice.
+                if self.hinting.darken
+                    && !self.in_type3_glyph
+                    && let Paint::Color(color) = paint
+                    && color.to_rgba().components()[3] >= 1.0
+                    && let Some(width) = darkening_width(transform)
+                {
+                    let device = transform * base_outline.as_ref().clone();
+                    let props = StrokeProps {
+                        line_width: width as f32,
+                        line_join: kurbo::Join::Round,
+                        ..StrokeProps::default()
+                    };
+                    self.stroke_path(&device, Affine::IDENTITY, paint, &props, true);
+                }
             }
             Glyph::Type3(s) => {
                 // PdfCraft patch: a type 3 glyph's content stream keeps painting as line art

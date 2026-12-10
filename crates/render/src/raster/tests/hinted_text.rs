@@ -210,3 +210,52 @@ fn hayro_hints_only_when_asked() {
     assert!(render_hayro(pdf.clone(), false) != render_hayro(pdf, true), "hinting moves the text's edges");
     assert!(!RenderSettings::default().hint_text, "hayro leaves glyphs unhinted unless asked");
 }
+
+/// `pdf`'s page at `scale` with `config`.
+fn render_with(pdf: Vec<u8>, config: RenderConfig, scale: f32) -> RenderedPage {
+    let mut renderer = PageRenderer::new(Arc::new(pdf), config);
+    let out = renderer.render(RenderRequest { page: 0, kind: RequestKind::Pixels, tile: None, scale, tag: 0, preview: false });
+    assert!(out.error.is_none(), "{:?}", out.error);
+    out
+}
+
+/// The page's ink, summed over every pixel.
+fn total_ink(page: &RenderedPage) -> f32 {
+    (0..page.height).flat_map(|y| (0..page.width).map(move |x| (x, y))).map(|(x, y)| ink(page, x, y)).sum()
+}
+
+/// Small text on screen is thickened (vendored hayro patch 29): at 10 pt and 96 dpi a stem of a
+/// light face covers no pixel fully, so the line read grey next to the same page in a browser.
+/// The viewer's rasters ink noticeably more, and the darkest pixel of a stem is solid.
+#[test]
+fn small_text_on_screen_is_darker() {
+    let pdf = hhh(Font::Cid { vertical: false }, baseline_off_grid(0.5), "1 0 0 1", "");
+    let plain = render_with(pdf.clone(), RenderConfig::default(), SCALE);
+    let screen = render_with(pdf, RenderConfig::default().on_screen(), SCALE);
+    let (a, b) = (total_ink(&plain), total_ink(&screen));
+    assert!(b > a * 1.15, "on screen the text inks {b:.1}, unthickened {a:.1}");
+}
+
+/// Exports, printing and OCR draw the font's own weight: only `on_screen` thickens text.
+#[test]
+fn only_on_screen_rasters_thicken_text() {
+    assert!(!RenderConfig::default().darken_text, "the document's own configuration draws the font's weight");
+    assert!(RenderConfig::default().on_screen().darken_text, "on-screen rasters thicken small text");
+    assert!(!RenderSettings::default().darken_text, "hayro thickens nothing unless asked");
+}
+
+/// Large text and translucent text draw as they would without thickening: a heading's stems
+/// are many pixels wide already, and a translucent glyph drawn twice would darken where the
+/// stroke overlaps the fill.
+#[test]
+fn large_or_translucent_text_is_not_thickened() {
+    let large = page(Font::Simple, 200.0, 80.0, 5.0, 20.0, "4 0 0 4", "");
+    let translucent = b"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /ExtGState << /G << /ca 0.5 >> >> /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >> endobj\n4 0 obj << /Length 40 >> stream\n/G gs BT /F1 10 Tf 5 15 Td (HHH) Tj ET \nendstream endobj\ntrailer << /Root 1 0 R >>\n%%EOF"
+        .to_vec();
+    for (name, pdf) in [("40 pt text", large), ("translucent text", translucent)] {
+        let plain = render_with(pdf.clone(), RenderConfig::default(), SCALE);
+        let screen = render_with(pdf, RenderConfig::default().on_screen(), SCALE);
+        assert!(plain.rgba.as_chunks::<4>().0.iter().any(|p| p[0] < 200), "{name} draws ink");
+        assert!(plain.rgba[..] == screen.rgba[..], "{name} must draw as unthickened");
+    }
+}
