@@ -316,6 +316,17 @@ impl Type0Font {
         None
     }
 
+    /// PdfCraft patch (75): [`Self::outline_glyph`] fitted to the grid at `ppem` (see
+    /// `font::hint`), or `None` when it isn't hinted. A substitute OpenType font, which may be
+    /// stretched to the document's widths, is drawn unhinted, as are CFF and Type 1 programs.
+    pub(crate) fn hinted_outline_glyph(&self, glyph: GlyphId, ppem: f32) -> Option<BezPath> {
+        match &self.font_type {
+            FontType::OpenType(_) if self.fallback => None,
+            FontType::OpenType(t) => t.hinted_outline_glyph(glyph, ppem),
+            FontType::Cff(_) | FontType::Type1(_) => None,
+        }
+    }
+
     pub(crate) fn outline_glyph(&self, glyph: GlyphId, code: u32) -> BezPath {
         let path = match &self.font_type {
             FontType::OpenType(t) => t.outline_glyph(glyph),

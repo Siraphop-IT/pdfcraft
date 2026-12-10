@@ -1,4 +1,5 @@
 use crate::font::UNITS_PER_EM;
+use crate::font::hint::Hinter;
 use crate::font::outline::OutlinePath;
 use kurbo::BezPath;
 use skrifa::instance::{LocationRef, Size};
@@ -187,6 +188,9 @@ impl CffFontBlob {
 pub(crate) struct OpenTypeFontBlob {
     yoke: Arc<OpenTypeFontYoke>,
     cff_blob: Option<CffFontBlob>,
+    /// PdfCraft patch (75): the `glyf` outlines hinted at the size they are drawn (see
+    /// `font::hint`); a CFF OpenType font's outlines are drawn unhinted.
+    hinter: Arc<Hinter>,
 }
 
 impl Debug for OpenTypeFontBlob {
@@ -255,6 +259,7 @@ impl OpenTypeFontBlob {
         Some(Self {
             yoke: Arc::new(font_ref_yoke),
             cff_blob,
+            hinter: Arc::new(Hinter::default()),
         })
     }
 
@@ -361,6 +366,15 @@ impl OpenTypeFontBlob {
 
         let _ = outline.draw(draw_settings, &mut path);
         path.take()
+    }
+
+    /// PdfCraft patch (75): [`Self::outline_glyph`] fitted to the grid at `ppem` (see
+    /// `font::hint`), or `None` when it isn't hinted. A CFF OpenType font is not.
+    pub(crate) fn hinted_outline_glyph(&self, glyph: GlyphId, ppem: f32) -> Option<BezPath> {
+        if self.cff_blob.is_some() {
+            return None;
+        }
+        self.hinter.outline(self.outline_glyphs(), glyph, ppem)
     }
 }
 

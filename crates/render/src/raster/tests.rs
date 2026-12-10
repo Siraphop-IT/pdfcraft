@@ -9244,3 +9244,6 @@ fn content_after_an_inline_image_holding_ei_is_still_read() {
     // `EI` inside the data was not taken for the end.
     assert!(page.contains("AFTER"), "the content after the image was lost: {page:?}");
 }
+
+/// Small TrueType text fitted to the pixel grid (#730).
+mod hinted_text;

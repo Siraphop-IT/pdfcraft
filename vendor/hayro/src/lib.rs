@@ -74,7 +74,13 @@ pub use renderer::set_skip_offscreen_paths;
 pub struct RenderCache<'a> {
     pub(crate) interpreter_cache: InterpreterCache<'a>,
     pub(crate) outline_cache: Rc<RefCell<HashMap<u128, Rc<kurbo::BezPath>>>>,
+    /// PdfCraft patch (28): glyph outlines fitted to the pixel grid, by glyph and size in
+    /// pixels per em; `None` for a glyph that isn't hinted at that size.
+    pub(crate) hinted_outline_cache: HintedOutlines,
 }
+
+/// PdfCraft patch (28): see [`RenderCache::hinted_outline_cache`].
+pub(crate) type HintedOutlines = Rc<RefCell<HashMap<(u128, u32), Option<Rc<kurbo::BezPath>>>>>;
 
 impl<'a> RenderCache<'a> {
     /// Create a new render cache.
@@ -82,6 +88,7 @@ impl<'a> RenderCache<'a> {
         Self {
             interpreter_cache: InterpreterCache::new(),
             outline_cache: Rc::new(RefCell::new(HashMap::new())),
+            hinted_outline_cache: Rc::new(RefCell::new(HashMap::new())),
         }
     }
 }
@@ -157,6 +164,13 @@ pub struct RenderSettings {
     /// PdfCraft patch: when set, solid text and line-art paint colours are remapped while
     /// rendering; `None` renders exactly as without the patch.
     pub color_replacement: Option<ColorReplacement>,
+    /// PdfCraft patch (28): fit glyph outlines to the pixel grid, vertically, at the size they
+    /// are drawn, as text engines draw text on screen: baselines, x-heights and horizontal
+    /// stems land on whole pixels instead of between them, so small text is sharp instead of
+    /// soft (storytold/pdfcraft#730). Upright text from 4 to 64 pixels per em in an embedded
+    /// TrueType program is hinted; where glyphs sit along the line is unchanged. Off renders as
+    /// without the patch.
+    pub hint_text: bool,
 }
 
 impl Default for RenderSettings {
@@ -170,6 +184,7 @@ impl Default for RenderSettings {
             x_offset: 0.0,
             y_offset: 0.0,
             color_replacement: None,
+            hint_text: false,
         }
     }
 }
@@ -252,6 +267,7 @@ pub fn render_into<'a>(
         cache,
         render_settings.color_replacement,
         interpreter_settings.preview,
+        render_settings.hint_text,
     );
 
     // PdfCraft patch (18): the page renders as one transparency group (the page group). Its
